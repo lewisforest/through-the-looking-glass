@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Through the Looking-Glass</title>
+<style>
+  body { font-family: sans-serif; background: #0d1117; color: #e6edf3; max-width: 780px; margin: 28px auto; padding: 0 16px; }
+  .box { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; }
+  button { background: #58a6ff; color: #0d1177; font-weight: bold; cursor: pointer; border: none; }
+  button.sec { background: #21262d; color: #e6edf3; border: 1px solid #30363d; }
+  #chatLog { height: 300px; overflow-y: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 14px; line-height: 1.7; font-size: 14px; white-space: pre-wrap; }
+  .bar-row { display: flex; justify-content: space-between; font-size: 13px; margin: 6px 0; color: #8b949e; }
+</style>
+</head>
+<body>
+
+<div style="display:flex; justify-content:space-between; align-items:center;">
+  <h2 id="title">Through the Looking-Glass</h2>
+  <button class="sec" onclick="toggleLang()" id="langBtn">English</button>
+</div>
+<p style="color:#8b949e; font-size:13px;" id="sub">无剧本日常闲聊与贝叶斯潜空间状态画像引擎（纯前端内存运行，绝不上传数据）</p>
+
+<div class="box" style="display:flex; gap:8px; flex-wrap:wrap;">
+  <input type="text" id="apiUrl" placeholder="API URL (https://.../v1/chat/completions)" style="flex:1; min-width:180px;">
+  <input type="text" id="apiModel" placeholder="Model (e.g. gemini-2.5-flash)" style="width:160px;">
+  <input type="text" id="apiKey" placeholder="API Key" style="width:130px;">
+</div>
+
+<div class="box">
+  <div id="chatLog" style="color:#8b949e;">（填入上方 API 配置后，点击「随机开场」生成专属开场白，或直接发消息开始闲聊...）</div>
+  <div style="display:flex; gap:8px; margin-top:10px;">
+    <input type="text" id="userIn" placeholder="随便说点什么（系统正静默观测交互信息熵与打字节奏）..." style="flex:1;" onkeydown="trackKey(event)" oninput="trackStart()">
+    <button onclick="sendMsg()" id="btnSend">发送</button>
+    <button class="sec" onclick="showProfile()" id="btnProf">照见画像</button>
+    <button class="sec" onclick="randomOpen()" id="btnOpen">随机开场</button>
+  </div>
+</div>
+
+<div class="box" id="profBox" style="display:none;">
+  <h3 id="profTitle">镜中潜空间收敛画像（Bayesian State Vector）</h3>
+  <div id="profList"></div>
+</div>
+
+<script>
+var lang = "zh";
+var historyList = [];
+var turnStart = performance.now(), firstKeyTime = null, backspaces = 0;
+
+var traits = {
+  autonomy: { mu: 0.50, v: 0.25, zh: "独立自主与破局倾向", en: "Autonomy & Challenge" },
+  guard: { mu: 0.50, v: 0.25, zh: "心理防御与警惕度", en: "Cognitive Guard & Vigilance" },
+  depth: { mu: 0.50, v: 0.25, zh: "底层逻辑与抽象穿透力", en: "Analytical Depth" },
+  resilience: { mu: 0.50, v: 0.25, zh: "情绪韧性与模糊容忍度", en: "Stress Resilience" },
+  openness: { mu: 0.50, v: 0.25, zh: "共情开放与表达意愿", en: "Expressive Openness" }
+};
+
+var ANCHORS = ["日常边界与说不的能力", "时间焦虑与沉没成本", "孤独感与独立思考", "掌控感与突发失控", "剥离社会角色后的真实渴望"];
+
+function trackStart() { if (!firstKeyTime) firstKeyTime = performance.now(); }
+function trackKey(e) {
+  if (e.key === "Backspace") backspaces++;
+  if (e.key === "Enter") sendMsg();
+}
+
+function shannonEntropy(str) {
+  if (!str) return 0;
+  var map = {}, len = str.length;
+  for (var i = 0; i < len; i++) map[str[i]] = (map[str[i]] || 0) + 1;
+  var ent = 0;
+  for (var k in map) { var p = map[k] / len; ent -= p * Math.log2(p); }
+  return ent;
+}
+
+function bayesUpdate(key, z, noise) {
+  var t = traits[key];
+  var gain = t.v / (t.v + noise);
+  t.mu = t.mu + gain * (z - t.mu);
+  t.v = (1 - gain) * t.v;
+}
+
+function sendMsg() {
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  var txt = document.getElementById("userIn").value.trim();
+  if (!txt) return;
+  if (!url || !model || !key) return alert(lang === "zh" ? "请先在上方填入 API URL、Model 和 API Key" : "Please enter API URL, Model, and Key");
+
+  var latency = firstKeyTime ? (firstKeyTime - turnStart) / 1000 : 2.0;
+  var ent = shannonEntropy(txt);
+  var revRatio = backspaces / Math.max(txt.length + backspaces, 1);
+  var rejectHits = (txt.match(/关你屁事|打扰|不知趣|闭嘴|无聊|烦|别问|滚|没空|傻逼|笨/g) || []).length;
+  var guardZ = Math.min(1, 0.35 * Math.min(latency / 8, 1) + 0.35 * Math.min(revRatio * 2.5, 1) + 0.30 * Math.max(0, 1 - ent / 4.5) + 0.30 * rejectHits);
+  var challenge = /为什么|凭什么|保证|不对|笨|没劲|未必|但是|why|how/i.test(txt) ? 0.85 : 0.50;
+
+  bayesUpdate("guard", guardZ, 0.12);
+  bayesUpdate("openness", 1 - guardZ, 0.12);
+  bayesUpdate("depth", Math.min(1, ent / 4.2), 0.12);
+  bayesUpdate("autonomy", challenge, 0.14);
+  bayesUpdate("resilience", Math.max(0, Math.min(1, 0.35 + 0.55 * (ent / 4.5) - 0.2 * guardZ)), 0.14);
+
+  document.getElementById("userIn").value = "";
+  firstKeyTime = null; backspaces = 0;
+  historyList.push({ role: "user", content: txt });
+  renderLog();
+
+  var anchor = ANCHORS[Math.floor(Math.random() * ANCHORS.length)];
+  var sys = lang === "zh"
+    ? "你是一个极度敏锐、温柔、懂神经科学与人性的对话伙伴。你们正在漫无目的闲聊。规则：1. 永远顺着用户上一句话的细节与情绪自然接话，绝不像面试官生硬提问；2. 本轮可顺水推舟、不露痕迹地融入对「" + anchor + "」的轻巧探索；3. 语气松弛有洞察力，控制在80字以内。"
+    : "You are an insightful, warm conversational partner skilled in Ericksonian indirect inquiry. Chat casually, follow the user's exact cues, and subtly weave in a reflection on '" + anchor + "' under 60 words.";
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "system", content: sys }].concat(historyList.slice(-8)), temperature: 0.7 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    var rep = (d.choices && d.choices[0] && d.choices[0].message.content) || JSON.stringify(d);
+    historyList.push({ role: "assistant", content: rep });
+    turnStart = performance.now();
+    renderLog();
+    if (document.getElementById("profBox").style.display === "block") showProfile();
+  }).catch(function(e) { alert("Error: " + e.message); });
+}
+
+function renderLog() {
+  var box = document.getElementById("chatLog");
+  box.textContent = historyList.map(function(m) { return (m.role === "user" ? (lang === "zh" ? "你: " : "You: ") : "AI: ") + m.content; }).join("\n\n");
+  box.scrollTop = box.scrollHeight;
+  box.style.color = "#e6edf3";
+}
+
+function showProfile() {
+  var box = document.getElementById("profBox");
+  box.style.display = "block";
+  var html = "";
+  var metricSummary = [];
+  for (var k in traits) {
+    var t = traits[k];
+    var label = lang === "zh" ? t.zh : t.en;
+    
+    // 1. 新增：根据后验均值 mu 生成高/中/低定性标签，防止模型误读数字方向
+    var level = lang === "zh"
+      ? (t.mu >= 0.65 ? "偏高" : (t.mu <= 0.35 ? "偏低" : "中等"))
+      : (t.mu >= 0.65 ? "High" : (t.mu <= 0.35 ? "Low" : "Moderate"));
+
+    html += "<div class='bar-row'><span>" + label + "</span><span><strong>" + t.mu.toFixed(3) + "</strong> (var: " + t.v.toFixed(4) + ")</span></div>";
+    
+    // 2. 修改：把定性标签直接写入喂给大模型的 metricSummary 数组中
+    metricSummary.push(label + ": " + t.mu.toFixed(3) + " (" + level + ", var: " + t.v.toFixed(4) + ")");
+  }
+  html += "<div id='deepPortrait' style='margin-top:12px; padding-top:12px; border-top:1px solid #30363d; line-height:1.7; font-size:14px; white-space:pre-wrap; color:#e6edf3;'>" + (lang === "zh" ? "🔮 正在结合对话语料与动力学指标逆向推断背景与深层画像..." : "🔮 Inferring domain background & deep cognitive profile...") + "</div>";
+  document.getElementById("profList").innerHTML = html;
+
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  if (!url || !model || !key) return;
+
+  var profilePrompt = lang === "zh"
+    ? "你是一位精通计算心理学、认知科学与资深高管评估（HR Assessment）的洞察专家。请根据以下自由闲聊记录以及后台采集的动力学贝叶斯指标，逆向推断受访者的完整画像（不要只谈心理，必须包含专业背景与能力结构推测）：\n1. 【专业背景与知识结构推测】（从用词习惯、关注点、质疑方式推断其可能的学科/行业背景）；\n2. 【核心认知优势与思维模式】；\n3. 【社会面具与防御机制】（结合警惕度与互动节奏分析）；\n4. 【适配岗位或合作模式建议】。\n请直接、锐利、有洞察力，不要客套。\n\n【动力学指标】\n" + metricSummary.join("\n") + "\n\n【对话记录】\n" + historyList.map(function(m) { return m.role + ": " + m.content; }).join("\n")
+    : "Act as an expert in cognitive science and executive HR assessment. Based on the chat transcript and Bayesian behavioral metrics below, infer the user's: 1. Likely academic/professional background & domain expertise; 2. Core cognitive strengths; 3. Defense mechanisms & social mask; 4. Ideal role or collaboration fit. Be sharp and direct.\n\n[Metrics]\n" + metricSummary.join("\n") + "\n\n[Transcript]\n" + historyList.map(function(m) { return m.role + ": " + m.content; }).join("\n");
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: profilePrompt }], temperature: 0.4 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    document.getElementById("deepPortrait").textContent = (d.choices && d.choices[0] && d.choices[0].message.content) || "No response";
+  }).catch(function(e) { document.getElementById("deepPortrait").textContent = "Error: " + e.message; });
+}
+
+function toggleLang() {
+  lang = lang === "zh" ? "en" : "zh";
+  document.getElementById("langBtn").textContent = lang === "zh" ? "English" : "中文";
+  document.getElementById("sub").textContent = lang === "zh" ? "无剧本日常闲聊与贝叶斯潜空间状态画像引擎（纯前端内存运行，绝不上传数据）" : "Unscripted conversational profiling & Bayesian latent-space observer (100% client-side RAM, zero uploads)";
+  document.getElementById("btnSend").textContent = lang === "zh" ? "发送" : "Send";
+  document.getElementById("btnProf").textContent = lang === "zh" ? "照见画像" : "View Profile";
+  document.getElementById("btnOpen").textContent = lang === "zh" ? "随机开场" : "New Opener";
+  if (historyList.length === 0) {
+    document.getElementById("chatLog").textContent = lang === "zh"
+      ? "（填入上方 API 配置后，点击「随机开场」生成专属开场白，或直接发消息开始闲聊...）"
+      : "(Enter API config above, then click 'New Opener' or type a message to begin...)";
+  }
+  if (document.getElementById("profBox").style.display === "block") showProfile();
+}
+
+function randomOpen() {
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  if (!url || !model || !key) return alert(lang === "zh" ? "请先在上方填入 API URL、Model 和 API Key" : "Please enter API URL, Model, and Key");
+
+  var seedsZh = ["刚把一杯凉透的茶推到一边", "看着窗外天色渐暗发了会儿呆", "在等一个漫长的进度条跑完", "突然觉得现实太吵想躲进镜子里喘口气", "刚合上一本写满批注的旧笔记"];
+  var seedsEn = ["pushing aside a cup of cold coffee", "watching the light fade outside the window", "waiting for a long progress bar to finish", "stepping out of a noisy room for a quiet breather"];
+  var seed = lang === "zh" ? seedsZh[Math.floor(Math.random() * seedsZh.length)] : seedsEn[Math.floor(Math.random() * seedsEn.length)];
+
+  var openPrompt = lang === "zh"
+    ? "你是一个敏锐、松弛、懂人性的对话伙伴。此刻你刚" + seed + "。请以此为由头，对刚进来的老朋友说一句极自然、有画面感、不套路的开场白（35字以内，绝不出现'你好呀今天忙不忙'或客服套话）。"
+    : "You are an insightful, relaxed conversational partner currently " + seed + ". Say one natural, evocative opening line to a friend who just walked in (under 25 words, no cliches).";
+
+  document.getElementById("chatLog").textContent = lang === "zh" ? "AI 正在酝酿开场白..." : "AI is thinking of an opener...";
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: openPrompt }], temperature: 0.9 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    var rep = (d.choices && d.choices[0] && d.choices[0].message.content) || "Hi.";
+    historyList = [{ role: "assistant", content: rep }];
+    turnStart = performance.now();
+    renderLog();
+  }).catch(function(e) { alert("Error: " + e.message); });
+}
+
+</script>
+</body>
+</html>
