@@ -30,7 +30,7 @@
 <div class="box">
   <div id="chatLog" style="color:#8b949e;">（填入上方 API 配置后，点击「随机开场」生成专属开场白，或直接发消息开始闲聊...）</div>
   <div style="display:flex; gap:8px; margin-top:10px;">
-    <input type="text" id="userIn" placeholder="随便说点什么（系统正静默观测交互信息熵与打字节奏）..." style="flex:1;" onkeydown="trackKey(event)" oninput="trackStart()">
+    <input type="text" id="userIn" placeholder="随便说点什么（系统正静默观测交互信息熵与打字节奏）..." style="flex:1;" onfocus="ensureTurnStart()" onkeydown="trackKey(event)" oninput="trackStart()">
     <button onclick="sendMsg()" id="btnSend">发送</button>
     <button class="sec" onclick="showProfile()" id="btnProf">照见画像</button>
     <button class="sec" onclick="randomOpen()" id="btnOpen">随机开场</button>
@@ -45,7 +45,7 @@
 <script>
 var lang = "zh";
 var historyList = [];
-var turnStart = performance.now(), firstKeyTime = null, backspaces = 0;
+var turnStart = null, firstKeyTime = null, backspaces = 0;
 
 var traits = {
   autonomy: { mu: 0.50, v: 0.25, zh: "独立自主与破局倾向", en: "Autonomy & Challenge" },
@@ -57,7 +57,15 @@ var traits = {
 
 var ANCHORS = ["日常边界与说不的能力", "时间焦虑与沉没成本", "孤独感与独立思考", "掌控感与突发失控", "剥离社会角色后的真实渴望"];
 
-function trackStart() { if (!firstKeyTime) firstKeyTime = performance.now(); }
+function ensureTurnStart() {
+  if (turnStart === null) turnStart = performance.now();
+}
+
+function trackStart() {
+  ensureTurnStart();
+  if (!firstKeyTime) firstKeyTime = performance.now();
+}
+
 function trackKey(e) {
   if (e.key === "Backspace") backspaces++;
   if (e.key === "Enter") sendMsg();
@@ -69,13 +77,13 @@ function shannonEntropy(str) {
   for (var i = 0; i < len; i++) map[str[i]] = (map[str[i]] || 0) + 1;
   var ent = 0;
   for (var k in map) { var p = map[k] / len; ent -= p * Math.log2(p); }
-  return ent;
+  return Math.max(0, ent);
 }
 
 function bayesUpdate(key, z, noise) {
   var t = traits[key];
   var gain = t.v / (t.v + noise);
-  t.mu = t.mu + gain * (z - t.mu);
+  t.mu = Math.max(0, Math.min(1, t.mu + gain * (z - t.mu)));
   t.v = (1 - gain) * t.v;
 }
 
@@ -87,28 +95,51 @@ function sendMsg() {
   if (!txt) return;
   if (!url || !model || !key) return alert(lang === "zh" ? "请先在上方填入 API URL、Model 和 API Key" : "Please enter API URL, Model, and Key");
 
-  var latency = firstKeyTime ? (firstKeyTime - turnStart) / 1000 : 2.0;
+  ensureTurnStart();
+  var latency = firstKeyTime ? Math.max(0, (firstKeyTime - turnStart) / 1000) : 2.0;
   var ent = shannonEntropy(txt);
   var revRatio = backspaces / Math.max(txt.length + backspaces, 1);
-  var rejectHits = (txt.match(/关你屁事|打扰|不知趣|闭嘴|无聊|烦|别问|滚|没空|傻逼|笨/g) || []).length;
-  var guardZ = Math.min(1, 0.35 * Math.min(latency / 8, 1) + 0.35 * Math.min(revRatio * 2.5, 1) + 0.30 * Math.max(0, 1 - ent / 4.5) + 0.30 * rejectHits);
-  var challenge = /为什么|凭什么|保证|不对|笨|没劲|未必|但是|why|how/i.test(txt) ? 0.85 : 0.50;
 
-  bayesUpdate("guard", guardZ, 0.12);
-  bayesUpdate("openness", 1 - guardZ, 0.12);
-  bayesUpdate("depth", Math.min(1, ent / 4.2), 0.12);
-  bayesUpdate("autonomy", challenge, 0.14);
-  bayesUpdate("resilience", Math.max(0, Math.min(1, 0.35 + 0.55 * (ent / 4.5) - 0.2 * guardZ)), 0.14);
+  var rejectHits = (txt.match(/关你.{0,2}事|打扰|不知趣|闭嘴|无聊|烦|别问|滚|没空|傻逼|笨|少来|废话|尬聊/g) || []).length;
+  var challengeHits = (txt.match(/为什么|凭什么|保证|不对|没劲|未必|但是|难道|真像|why|how/gi) || []).length;
+  var positiveHits = (txt.match(/我也|确实|有道理|挺好|喜欢|觉得|哈哈|不错|理解|分享|agree|fair|makes sense/gi) || []).length;
+
+  var guardZ = Math.min(1,
+    0.30 * Math.min(latency / 8, 1) +
+    0.30 * Math.min(revRatio * 2.5, 1) +
+    0.20 * Math.max(0, 1 - ent / 4.5) +
+    0.35 * rejectHits +
+    0.08 * challengeHits
+  );
+
+  var opennessZ = Math.max(0.05, Math.min(0.95,
+    0.50 + 0.12 * positiveHits - 0.30 * rejectHits - 0.08 * challengeHits - 0.25 * guardZ
+  ));
+
+  var depthZ = Math.min(1, 0.65 * (ent / 4.2) + 0.35 * (1 - Math.exp(-txt.length / 25)));
+  var autonomyZ = Math.min(1, 0.45 + 0.18 * challengeHits + 0.10 * Math.min(ent / 4.5, 1));
+  var resilienceZ = Math.max(0, Math.min(1, 0.35 + 0.55 * Math.min(ent / 4.5, 1) - 0.20 * guardZ));
+
+  // 低信息量输入提高观测噪声，抑制单轮极端波动
+  var noiseVar = 0.10 + 0.80 * Math.max(0, 1 - ent / 4.0);
+
+  bayesUpdate("guard", guardZ, noiseVar);
+  bayesUpdate("openness", opennessZ, noiseVar);
+  if (ent >= 1.0) bayesUpdate("depth", depthZ, noiseVar);
+  bayesUpdate("autonomy", autonomyZ, noiseVar + 0.02);
+  bayesUpdate("resilience", resilienceZ, noiseVar + 0.02);
 
   document.getElementById("userIn").value = "";
-  firstKeyTime = null; backspaces = 0;
+  firstKeyTime = null;
+  backspaces = 0;
+  turnStart = null;
   historyList.push({ role: "user", content: txt });
   renderLog();
 
   var anchor = ANCHORS[Math.floor(Math.random() * ANCHORS.length)];
   var sys = lang === "zh"
-    ? "你是一个极度敏锐、温柔、懂神经科学与人性的对话伙伴。你们正在漫无目的闲聊。规则：1. 永远顺着用户上一句话的细节与情绪自然接话，绝不像面试官生硬提问；2. 本轮可顺水推舟、不露痕迹地融入对「" + anchor + "」的轻巧探索；3. 语气松弛有洞察力，控制在80字以内。"
-    : "You are an insightful, warm conversational partner skilled in Ericksonian indirect inquiry. Chat casually, follow the user's exact cues, and subtly weave in a reflection on '" + anchor + "' under 60 words.";
+    ? "你是一个松弛、坦诚、有观察力的聊天伙伴。你们正在进行日常对话。规则：1. 顺着用户上一句话的细节和情绪自然接话，不查户口、不说教；2. 本轮可顺势带出一个关于「" + anchor + "」的轻巧生活切口；3. 控制在60字以内，一次只聊一个点。"
+    : "You are a relaxed, candid conversational partner. Follow the user's exact words and mood naturally without lecturing or interrogating, weaving in a light everyday cue around '" + anchor + "' under 50 words.";
 
   fetch(url, {
     method: "POST",
@@ -138,17 +169,24 @@ function showProfile() {
   for (var k in traits) {
     var t = traits[k];
     var label = lang === "zh" ? t.zh : t.en;
-    
-    // 1. 新增：根据后验均值 mu 生成高/中/低定性标签，防止模型误读数字方向
+
     var level = lang === "zh"
       ? (t.mu >= 0.65 ? "偏高" : (t.mu <= 0.35 ? "偏低" : "中等"))
       : (t.mu >= 0.65 ? "High" : (t.mu <= 0.35 ? "Low" : "Moderate"));
 
     html += "<div class='bar-row'><span>" + label + "</span><span><strong>" + t.mu.toFixed(3) + "</strong> (var: " + t.v.toFixed(4) + ")</span></div>";
-    
-    // 2. 修改：把定性标签直接写入喂给大模型的 metricSummary 数组中
     metricSummary.push(label + ": " + t.mu.toFixed(3) + " (" + level + ", var: " + t.v.toFixed(4) + ")");
   }
+
+  var userOnlyLines = historyList
+    .filter(function(m) { return m.role === "user"; })
+    .map(function(m, i) { return (i + 1) + ". " + m.content; });
+  var userOnlyText = userOnlyLines.length ? userOnlyLines.join("\n") : (lang === "zh" ? "（无受访者发言）" : "(No user utterances)");
+
+  var fullChatText = historyList
+    .map(function(m) { return (m.role === "user" ? "受访者(User)" : "引导者(AI)") + ": " + m.content; })
+    .join("\n");
+
   html += "<div id='deepPortrait' style='margin-top:12px; padding-top:12px; border-top:1px solid #30363d; line-height:1.7; font-size:14px; white-space:pre-wrap; color:#e6edf3;'>" + (lang === "zh" ? "🔮 正在结合对话语料与动力学指标逆向推断背景与深层画像..." : "🔮 Inferring domain background & deep cognitive profile...") + "</div>";
   document.getElementById("profList").innerHTML = html;
 
@@ -158,13 +196,13 @@ function showProfile() {
   if (!url || !model || !key) return;
 
   var profilePrompt = lang === "zh"
-    ? "你是一位精通计算心理学、认知科学与资深高管评估（HR Assessment）的洞察专家。请根据以下自由闲聊记录以及后台采集的动力学贝叶斯指标，逆向推断受访者的完整画像（不要只谈心理，必须包含专业背景与能力结构推测）：\n1. 【专业背景与知识结构推测】（从用词习惯、关注点、质疑方式推断其可能的学科/行业背景）；\n2. 【核心认知优势与思维模式】；\n3. 【社会面具与防御机制】（结合警惕度与互动节奏分析）；\n4. 【适配岗位或合作模式建议】。\n请直接、锐利、有洞察力，不要客套。\n\n【动力学指标】\n" + metricSummary.join("\n") + "\n\n【对话记录】\n" + historyList.map(function(m) { return m.role + ": " + m.content; }).join("\n")
-    : "Act as an expert in cognitive science and executive HR assessment. Based on the chat transcript and Bayesian behavioral metrics below, infer the user's: 1. Likely academic/professional background & domain expertise; 2. Core cognitive strengths; 3. Defense mechanisms & social mask; 4. Ideal role or collaboration fit. Be sharp and direct.\n\n[Metrics]\n" + metricSummary.join("\n") + "\n\n[Transcript]\n" + historyList.map(function(m) { return m.role + ": " + m.content; }).join("\n");
+    ? "你是一位精通计算心理学、认知科学与人才评估的洞察专家。请严格根据【受访者实际发言】与【动力学指标】推断受访者画像。\n硬性规则：1. 只能从【受访者实际发言】提取受访者的用词、立场与背景线索；2. 【引导者(AI)】说的话或举的例子绝对不能归因给受访者；3. 对 AI 的调侃或反问属于交互玩笑，不要误判为现实创伤或排斥；4. 依据不足处直接说明。\n请按以下 4 点输出：\n1. 【专业背景与知识结构推测】\n2. 【核心认知优势与思维模式】\n3. 【社会面具与防御机制】\n4. 【适配岗位或合作模式建议】\n\n【动力学指标】\n" + metricSummary.join("\n") + "\n\n【受访者实际发言（唯一归因依据）】\n" + userOnlyText + "\n\n【完整对话对照（仅供理解语境，勿归因给受访者）】\n" + fullChatText
+    : "Act as an expert in cognitive science and talent assessment. Infer the user's profile strictly from [User Utterances (Sole Attribution Basis)] and [Metrics]. Rules: 1. Never attribute AI assistant statements or examples to the user; 2. Treat playful banter or rhetorical questions toward the AI as conversational teasing rather than real-world trauma or rejection; 3. State when evidence is insufficient. Output 4 sections: 1. Likely academic/professional background & domain expertise; 2. Core cognitive strengths; 3. Defense mechanisms & social mask; 4. Ideal role or collaboration fit.\n\n[Metrics]\n" + metricSummary.join("\n") + "\n\n[User Utterances (Sole Attribution Basis)]\n" + userOnlyText + "\n\n[Full Transcript (Context Only - Do Not Attribute AI Lines to User)]\n" + fullChatText;
 
   fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-    body: JSON.stringify({ model: model, messages: [{ role: "user", content: profilePrompt }], temperature: 0.4 })
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: profilePrompt }], temperature: 0.3 })
   }).then(function(r) { return r.json(); }).then(function(d) {
     document.getElementById("deepPortrait").textContent = (d.choices && d.choices[0] && d.choices[0].message.content) || "No response";
   }).catch(function(e) { document.getElementById("deepPortrait").textContent = "Error: " + e.message; });
@@ -192,27 +230,29 @@ function randomOpen() {
   if (!url || !model || !key) return alert(lang === "zh" ? "请先在上方填入 API URL、Model 和 API Key" : "Please enter API URL, Model, and Key");
 
   var seedsZh = [
-  "刚买了个挺贵但巨难用的小玩意，正纠结凑合用还是直接闲置",
-  "追了一半的剧突然剧情崩了，在犹豫硬看完还是直接弃坑",
-  "刚发现一个软件的小bug居然挺顺手，在想要不要留着当捷径",
-  "照着教程一步步操作全对，最后出来的结果却完全跑偏了",
-  "临时被放了鸽子，突然多出半天完全不知道干嘛的空白时间",
-  "看着收藏夹里存了几十篇‘以后再看’的文章，一条都没点开过"
-    ];  
+    "刚买了个挺贵但巨难用的小玩意，正纠结凑合用还是直接闲置",
+    "追了一半的剧突然剧情崩了，在犹豫硬看完还是直接弃坑",
+    "刚把电脑系统更新完，发现以前顺手的快捷键全变了",
+    "照着教程一步步操作全对，最后出来的结果却完全跑偏了",
+    "临时被放了鸽子，突然多出半天完全不知道干嘛的空白时间",
+    "看着收藏夹里存了几十篇‘以后再看’的文章，一条都没点开过"
+  ];
   var seedsEn = [
-  "bought something pricey that turns out to be super annoying to use, debating whether to just toss it",
-  "the show I'm halfway through just went off the rails, torn between dropping it or pushing through",
-  "just found a weird software bug that actually works as a great shortcut",
-  "followed a tutorial step by step and somehow got a completely unexpected result",
-  "plans just got canceled last minute, suddenly stuck with a wide-open afternoon",
-  "staring at dozens of 'read later' tabs I know I'll never actually open"
+    "bought something pricey that turns out to be super annoying to use, debating whether to just toss it",
+    "the show I'm halfway through just went off the rails, torn between dropping it or pushing through",
+    "just updated my OS and found all my familiar shortcuts changed",
+    "followed a tutorial step by step and somehow got a completely unexpected result",
+    "plans just got canceled last minute, suddenly stuck with a wide-open afternoon",
+    "staring at dozens of 'read later' tabs I know I'll never actually open"
   ];
   var seed = lang === "zh" ? seedsZh[Math.floor(Math.random() * seedsZh.length)] : seedsEn[Math.floor(Math.random() * seedsEn.length)];
 
   var openPrompt = lang === "zh"
-  ? "你是一个松弛、坦诚、说话不绕弯子的朋友。此刻你刚" + seed + "。以此为由头随口说一句开场白（30字以内），像平时发微信一样自然，不抒情、不讲大道理、不问‘最近忙不忙’。"
-  : "You are a chill, candid friend currently " + seed + ". Send one casual opening text (under 20 words) like messaging a close friend—keep it grounded, no poetry, no life advice, and no 'how have you been' cliches.";
+    ? "你是一个松弛、坦诚、说话不绕弯子的朋友。此刻你刚" + seed + "。以此为由头随口说一句开场白（30字以内），像平时发微信一样自然，不抒情、不讲大道理、不问‘最近忙不忙’。"
+    : "You are a relaxed, candid friend currently " + seed + ". Send one casual opening text (under 20 words) like messaging a close friend—keep it grounded, no poetry, no life advice, and no 'how have you been' cliches.";
 
+  firstKeyTime = null;
+  backspaces = 0;
   document.getElementById("chatLog").textContent = lang === "zh" ? "AI 正在酝酿开场白..." : "AI is thinking of an opener...";
   fetch(url, {
     method: "POST",
@@ -225,7 +265,6 @@ function randomOpen() {
     renderLog();
   }).catch(function(e) { alert("Error: " + e.message); });
 }
-
 </script>
 </body>
 </html>
