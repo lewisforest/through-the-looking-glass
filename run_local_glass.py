@@ -102,7 +102,12 @@ def main():
             break
 
         # 1. 本地纯数学计算 5 维行为观测信号
-        guard, _, entropy = obs.compute_signal_metrics(user_text, latency_sec=2.0, backspaces=0)
+        # 1. 本地纯数学计算行为观测信号（零外部依赖）
+        metrics = obs.compute_signal_metrics(user_text, latency_sec=None, backspaces=0)
+        guard = metrics["guard"]
+        entropy = metrics["entropy"]
+        depth_obs = metrics["depth"]
+        noise_var = metrics["noise_var"]
 
         positive_hits = len(POSITIVE_PATTERN.findall(user_text))
         reject_hits = len(REJECT_PATTERN.findall(user_text))
@@ -121,25 +126,22 @@ def main():
             - 0.30 * reject_hits
             - 0.08 * challenge_hits
         )
-
-        # 只有在没有排斥和强质疑的前提下，适度文本长度才计入轻微开放加分
         if reject_hits == 0 and challenge_hits == 0 and entropy >= 2.0:
             openness += min(0.15, (entropy - 2.0) * 0.05)
-
         openness = round(max(0.05, min(0.95, openness)), 3)
 
-        obs.update_trait("emotional_guard", round(guard, 3))
-        obs.update_trait("empathy_openness", openness)
+        obs.update_trait("emotional_guard", round(guard, 3), noise_var=noise_var)
+        obs.update_trait("empathy_openness", openness, noise_var=noise_var)
 
         # 低信息熵（如单字敷衍）时冻结深度更新，避免短词把深度拉得过低
         if entropy >= 1.0:
-            obs.update_trait("analytical_depth", min(1.0, entropy / 4.2))
+            obs.update_trait("analytical_depth", depth_obs, noise_var=noise_var)
 
-        autonomy_z = min(1.0, 0.45 + 0.18 * challenge_hits + 0.1 * (entropy / 4.5))
-        obs.update_trait("autonomy", autonomy_z)
+        autonomy_z = min(1.0, 0.45 + 0.18 * challenge_hits + 0.1 * min(entropy / 4.5, 1.0))
+        obs.update_trait("autonomy", autonomy_z, noise_var=noise_var)
 
-        resilience_z = min(1.0, 0.35 + 0.55 * (entropy / 4.5) - 0.2 * guard)
-        obs.update_trait("stress_resilience", max(0.0, resilience_z))
+        resilience_z = min(1.0, 0.35 + 0.55 * min(entropy / 4.5, 1.0) - 0.2 * guard)
+        obs.update_trait("stress_resilience", max(0.0, resilience_z), noise_var=noise_var)
 
         # 2. 给本地 3B 小模型喂“极短句约束 + 暗线锚点”
         anchor_topic, _ = random.choice(HIDDEN_ANCHORS)
