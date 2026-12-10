@@ -4,14 +4,27 @@ import random
 import urllib.request
 from collections import Counter
 
-# 1. 暗线象征锚点（前台AI绝不直接说出词条，而是自然编织进日常闲聊追问中）
+# 改造后的暗线锚点：用具体生活微场景替代抽象心理术语，防止 3B 模型说出“心理医生套话”
 HIDDEN_ANCHORS = [
-    ("日常边界与说不的能力", "在闲聊中顺着对方话题，轻巧探问他面对不合理要求或外界期待时的真实反应"),
-    ("时间焦虑与沉没成本", "顺着对方聊到的忙碌或选择，自然探问他对'已经投入但未必有回报的事'的态度"),
-    ("孤独感与独立思考", "顺着对方的话，温柔探问他在无人理解的独立探索中如何自处"),
-    ("掌控感与突发失控", "在日常对话中抛出一个假设性的微小意外，观察他是倾向于严密控制还是随遇而安"),
-    ("自我防御与真实渴望", "用一面镜子或旁观者视角的日常比喻，探问他剥离社会角色后最在乎什么")
+    ("日常边界与说不的能力",
+        "顺着话题聊一个具体小忙（比如朋友临时找你帮忙写个东西或跑腿，但你手头正忙），随口问他是硬着头皮答应还是直接推掉"
+    ),
+    ( "时间焦虑与沉没成本",
+        "顺着话题提一嘴‘买错东西/看烂片/做一半发现方向不对’，随口问他是习惯及时止损直接扔，还是总想再抢救一下"
+    ),
+    ("孤独感与独立思考",
+        "顺着话题聊到‘做决定或琢磨事’，随口问他是喜欢找人商量凑热闹，还是更习惯自己一个人闷头理清楚"
+    ),
+    ("掌控感与突发失控",
+        "顺着话题假设一个日常小意外（比如出门前计划全打乱、或者软件突然崩溃没保存），随口问他第一反应是烦躁重排还是无所谓随缘"
+    ),
+    ("自我防御与真实渴望",
+        "顺着话题聊到‘难得彻底没人管、也不用应付任何人的半天假期’，随口问他最想干点啥真正让自己爽的事"
+    )
 ]
+
+def _clamp(val, lo=0.0, hi=1.0):
+    return max(lo, min(hi, val))
 
 class ConversationalObserver:
     def __init__(self):
@@ -24,36 +37,63 @@ class ConversationalObserver:
         }
         self.turn = 0
 
-    def compute_signal_metrics(self, text, latency_sec=2.0, backspaces=0):
-        # 哪怕只发"你好"或一言不发，也能提取信息熵与防御摩擦信号
+    def compute_signal_metrics(self, text, latency_sec=None, backspaces=0):
         chars = list(text.strip())
-        if not chars:
+        n_chars = len(chars)
+
+        if n_chars == 0:
             entropy = 0.0
         else:
             counts = Counter(chars)
-            entropy = -sum((c / len(chars)) * math.log2(c / len(chars)) for c in counts.values())
-        rev_ratio = backspaces / max(len(chars) + backspaces, 1)
-        # 短回复 + 高删改 + 长停顿 => 高警惕防御
-        guard_obs = min(1.0, 0.35 * min(latency_sec / 8.0, 1.0) + 0.35 * min(rev_ratio * 2.5, 1.0) + 0.30 * max(0.0, 1.0 - entropy / 4.5))
-        openness_obs = round(1.0 - guard_obs, 3)
-        return round(guard_obs, 3), round(openness_obs, 3), round(entropy, 3)
+            raw_h = -sum((c / n_chars) * math.log2(c / n_chars) for c in counts.values())
+            entropy = max(0.0, round(raw_h, 3))
 
-    def update_trait(self, key, z_val, noise_var=0.12):
+        # 1. 思考深度观测：融合字符熵与句长饱和，减少中文短句过快触顶
+        length_factor = 1.0 - math.exp(-n_chars / 25.0)
+        depth_obs = _clamp(0.65 * (entropy / 4.2) + 0.35 * length_factor)
+
+        # 2. 防御与开放观测：有真实交互计时/删改则计入，否则只看极短敷衍信号
+        short_brush_off = 0.25 if (0 < n_chars <= 2 and entropy < 1.0) else 0.0
+        lat_term = 0.35 * _clamp((latency_sec or 0.0) / 8.0) if latency_sec is not None else 0.0
+        rev_ratio = backspaces / max(n_chars + backspaces, 1)
+        rev_term = 0.35 * _clamp(rev_ratio * 2.5) if backspaces > 0 else 0.0
+
+        guard_obs = _clamp(lat_term + rev_term + short_brush_off)
+        openness_obs = round(1.0 - guard_obs, 3)
+
+        # 3. 动态观测噪声：低熵/极短输入提高噪声方差，抑制单轮极端波动
+        noise_var = round(0.10 + 0.80 * max(0.0, 1.0 - entropy / 4.0), 4)
+
+        return {
+            "guard": round(guard_obs, 3),
+            "openness": openness_obs,
+            "depth": round(depth_obs, 3),
+            "entropy": entropy,
+            "noise_var": noise_var,
+        }
+
+    def update_trait(self, key, z_val, noise_var=0.15):
         if key not in self.traits:
             return
         p_mu = self.traits[key]["mu"]
         p_var = self.traits[key]["var"]
-        k_gain = p_var / (p_var + noise_var)
-        self.traits[key]["mu"] = round(p_mu + k_gain * (z_val - p_mu), 3)
+        k_gain = p_var / (p_var + max(noise_var, 1e-6))
+        self.traits[key]["mu"] = round(_clamp(p_mu + k_gain * (z_val - p_mu)), 3)
         self.traits[key]["var"] = round((1.0 - k_gain) * p_var, 4)
 
-    def get_system_prompt(self):
+    def get_system_prompt(self, anchors=None):
         self.turn += 1
-        # 每3轮随机抽取一个暗线引导锚点，绝不生硬套剧本
-        anchor_topic, anchor_guide = random.choice(HIDDEN_ANCHORS)
-        inject = f"【暗线引导锚点（第{self.turn}轮，切勿生硬提及）】本轮请顺着用户的日常话题自然共情，并像老朋友闲聊一样，不露痕迹地融入对「{anchor_topic}」的探索（{anchor_guide}）。" if self.turn % 2 == 1 else "【自由闲聊轮】完全顺着用户上一句话的情绪和细节自然接话，像懂他的老朋友一样轻松对话，不要像面试官或心理医生那样提问。"
+        pool = anchors or HIDDEN_ANCHORS
+
+        # 奇数轮轻带一个具体生活切口，偶数轮纯顺着上一句接话
+        if self.turn % 2 == 1 and pool:
+            _, anchor_guide = random.choice(pool)
+            task_hint = f"顺着用户的话接一句，再自然带出一个小切口：{anchor_guide}。"
+        else:
+            task_hint = "完全顺着用户上一句话接话，语气松弛，不要查户口或讲大道理。"
+
         return (
-            "你是一个极度敏锐、温柔、懂神经科学与人性的对话伙伴。你们正在进行一场漫无目的的日常闲聊。"
-            "规则：1. 永远顺着用户说出的具体词汇和情绪接话，哪怕他只说'你好'或随口抱怨；"
-            "2. 绝不使用问卷式生硬提问，一次只聊一个自然的小切口，语气松弛、克制、有洞察力；\n" + inject
+            "你是一个说话简短、不绕弯子的朋友，正在和用户微信聊天。\n"
+            "要求：每次回复尽量控制在40字以内；一次只聊一个点；不装深沉，不说教。\n"
+            f"{task_hint}"
         )
