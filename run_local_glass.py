@@ -42,14 +42,18 @@ def main():
     history = []
     print("=== Through the Looking-Glass (本地极简版，输入 quit 查看画像) ===")
     opening_seeds = [
-        "刚忙完手头一件琐事正在发呆",
-        "窗外天色刚暗下来，突然想找人随便扯两句",
-        "刚喝完一口冷掉的咖啡，脑子有点放空",
-        "在等一个漫长的进度条跑完，无聊刷屏中",
-        "突然好奇不同人此刻都在纠结什么小事"
+        "刚忙完手头一件琐事，正盯着屏幕发呆",
+        "窗外天色刚暗下来，才发现屋里还没开灯",
+        "刚喝了一口彻底凉透的咖啡，纠结要不要重泡一杯",
+        "在等一个漫长的进度条跑完，顺手清理了半天桌面",
+        "正准备出门发现外面起风了，在想要不要折回去拿件外套"
     ]
     seed = random.choice(opening_seeds)
-    opening_prompt = f"你是一个真诚、说话不套路的朋友。背景设定：{seed}。请以此为契机，对刚上线的好友说一句自然、松弛的开场白（必须控制在25字以内，像微信发消息，绝不要问'忙不忙'或'有什么可以帮您'）。"
+    opening_prompt = (
+    f"你是一个松弛、说话不绕弯子的朋友。此刻你刚{seed}。"
+    "以此为由头随口说一句开场白（25字以内），像平时发微信一样自然，"
+    "不抒情、不讲大道理、绝不问'忙不忙'或'有什么可以帮您'。"
+    )
     first_msg = chat_with_local_llm([{"role": "user", "content": opening_prompt}])
     history.append({"role": "assistant", "content": first_msg})
     print(f"AI: {first_msg}")
