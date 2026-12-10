@@ -1,40 +1,75 @@
 import json
+import random
+import re
 import urllib.request
 from looking_glass_core import ConversationalObserver, HIDDEN_ANCHORS
-import random
 
 OLLAMA_URL = "http://localhost:11434/v1/chat/completions"
 MODEL_NAME = "qwen2.5:3b"
 
-def chat_with_local_llm(messages):
+# 预编译正则，避免循环内重复编译
+REJECT_PATTERN = re.compile(
+    r"(关你.{0,2}事|少来|废话|尬聊|懒得|闭嘴|别问|无聊|烦不烦|没空|滚|有病|装什么|自以为是)"
+)
+POSITIVE_PATTERN = re.compile(
+    r"(我也|确实|有道理|挺好|喜欢|觉得|哈哈|不错|理解|分享|说说看|怎么说)"
+)
+CHALLENGE_PATTERN = re.compile(
+    r"(为什么|凭什么|保证|不对|笨|没劲|未必|但是|难道|真像|胡说)"
+)
+
+
+def chat_with_local_llm(messages, temperature=0.7):
     req = urllib.request.Request(
         OLLAMA_URL,
-        data=json.dumps({"model": MODEL_NAME, "messages": messages, "temperature": 0.7}).encode("utf-8"),
+        data=json.dumps({
+            "model": MODEL_NAME,
+            "messages": messages,
+            "temperature": temperature
+        }).encode("utf-8"),
         headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
         return data["choices"][0]["message"]["content"].strip()
 
+
 def generate_local_report(obs, history):
     metrics_str = "\n".join([
-        f"- {v['label']}：{'偏高（特征显著）' if v['mu'] >= 0.65 else ('偏低（特征微弱）' if v['mu'] <= 0.35 else '中等（表现均衡）')}"
+        f"- {v['label']}：{v['mu']}（{'偏高' if v['mu'] >= 0.65 else ('偏低' if v['mu'] <= 0.35 else '中等')}，方差 {v['var']}）"
         for v in obs.traits.values()
     ])
-    chat_str = "\n".join([f"{'受访者' if m['role']=='user' else '引导者'}: {m['content']}" for m in history])
-    
+
+    user_lines = [
+        f"{idx + 1}. {m['content']}"
+        for idx, m in enumerate(m for m in history if m["role"] == "user")
+    ]
+    user_only_str = "\n".join(user_lines) if user_lines else "（无受访者发言）"
+
+    full_chat_str = "\n".join([
+        f"{'受访者' if m['role'] == 'user' else '引导者(AI)'}: {m['content']}"
+        for m in history
+    ])
+
     prompt = (
-        "你是一位资深的认知心理学家与人才评估专家。请根据以下【后台数学画像指标】和【自由闲聊记录】，为受访者写一份简明、犀利、有洞察力的《镜中认知与背景评估报告》。\n"
-        "严格禁止把指标名称当成受访者说过的原话引用，必须只引用【对话记录】中受访者实际发出的句子。请严格按以下 4 点输出，不要废话：\n"
-        "1. 【专业背景与知识结构推测】（从用词习惯、关注点推测其可能的学科或行业底色）；\n"
-        "2. 【核心认知优势】（结合底层逻辑与抽象穿透力分数分析）；\n"
-        "3. 【心理防御机制】（结合警惕防御分数与对话态度，分析他如何保护自己）；\n"
-        "4. 【最佳合作与相处模式】（给出 2 条具体建议）。\n\n"
+        "你是一位严谨的认知分析助手。请严格根据【受访者实际发言】与【后台数学画像指标】撰写评估报告。\n"
+        "防混淆硬性规则：\n"
+        "1. 只能从【受访者实际发言】中提取受访者的观点、用词、态度与背景线索；\n"
+        "2. 【引导者(AI)】说的话、提到的书名/软件/建议/问题，绝对不能算作受访者说的或做的；\n"
+        "3. 受访者明确表示“不要/不想/没看过/不记录”的内容，严禁写成“倾向于/擅长/喜欢”；\n"
+        "4. 没有证据支持的职业或经历不要编造，不确定处直接说明依据不足。\n\n"
+        "请严格按以下 4 点输出：\n"
+        "1. 【专业背景与知识结构推测】\n"
+        "2. 【核心认知优势】\n"
+        "3. 【心理防御机制】\n"
+        "4. 【最佳合作与相处模式】\n\n"
         f"【后台数学画像指标】\n{metrics_str}\n\n"
-        f"【对话记录】\n{chat_str}"
+        f"【受访者实际发言（唯一归因依据）】\n{user_only_str}\n\n"
+        f"【完整对话对照（仅供理解语境，勿归因给受访者）】\n{full_chat_str}"
     )
+
     print("\n[正在调用本地模型生成《镜中深层评估报告》，请稍候...]")
-    return chat_with_local_llm([{"role": "user", "content": prompt}])
+    return chat_with_local_llm([{"role": "user", "content": prompt}], temperature=0.2)
 
 
 def main():
@@ -44,16 +79,16 @@ def main():
     opening_seeds = [
         "刚买了个挺贵但巨难用的小玩意，正纠结凑合用还是直接闲置",
         "追了一半的剧突然剧情崩了，在犹豫硬看完还是直接弃坑",
-        "刚发现一个软件的小bug居然挺顺手，在想要不要留着当捷径",
+        "刚把电脑系统更新完，发现以前顺手的快捷键全变了",
         "照着教程一步步操作全对，最后出来的结果却完全跑偏了",
         "临时被放了鸽子，突然多出半天完全不知道干嘛的空白时间",
         "看着收藏夹里存了几十篇‘以后再看’的文章，一条都没点开过"
     ]
     seed = random.choice(opening_seeds)
     opening_prompt = (
-    f"你是一个松弛、说话不绕弯子的朋友。此刻你刚{seed}。"
-    "以此为由头随口说一句开场白（25字以内），像平时发微信一样自然，"
-    "不抒情、不讲大道理、绝不问'忙不忙'或'有什么可以帮您'。"
+        f"你是一个松弛、说话不绕弯子的朋友。此刻你刚{seed}。"
+        "以此为由头随口说一句开场白（25字以内），像平时发微信一样自然，"
+        "不抒情、不讲大道理、绝不问'忙不忙'或'有什么可以帮您'。"
     )
     first_msg = chat_with_local_llm([{"role": "user", "content": opening_prompt}])
     history.append({"role": "assistant", "content": first_msg})
@@ -66,23 +101,43 @@ def main():
         if user_text.lower() == "quit":
             break
 
-        # 1. 本地纯数学计算 5 维行为观测信号（零外部依赖）
-        guard, openness, entropy = obs.compute_signal_metrics(user_text, latency_sec=2.0, backspaces=0)
-        obs.update_trait("emotional_guard", guard)
-        obs.update_trait("empathy_openness", openness)
-        obs.update_trait("analytical_depth", min(1.0, entropy / 4.2))
+        # 1. 本地纯数学计算 5 维行为观测信号
+        guard, _, entropy = obs.compute_signal_metrics(user_text, latency_sec=2.0, backspaces=0)
 
-        # 独立自主与破局倾向：检测质疑、追问、打破常规的句式（如"为什么/凭什么/保证/笨/不/没劲"）
-        challenge_hits = sum(1 for kw in ["为什么", "凭什么", "保证", "不对", "笨", "没劲", "未必", "但是", "难道"] if kw in user_text)
-        # 在本地 run_local_glass.py 中增加语义排斥检测
-        reject_hits = sum(1 for kw in ["关你屁事", "打扰", "不知趣", "闭嘴", "无聊", "烦", "别问", "滚", "没空"] if kw in user_text)
+        positive_hits = len(POSITIVE_PATTERN.findall(user_text))
+        reject_hits = len(REJECT_PATTERN.findall(user_text))
+        challenge_hits = len(CHALLENGE_PATTERN.findall(user_text))
+
+        # 修正警惕防御 (emotional_guard)
         if reject_hits > 0:
             guard = min(1.0, guard + 0.35 * reject_hits)
-            openness = round(1.0 - guard, 3)
+        if challenge_hits > 0:
+            guard = min(1.0, guard + 0.08 * challenge_hits)
+
+        # 修正共情开放 (empathy_openness)：基准 0.45，不随纯吐槽字数暴涨
+        openness = (
+            0.45
+            + 0.12 * positive_hits
+            - 0.30 * reject_hits
+            - 0.08 * challenge_hits
+        )
+
+        # 只有在没有排斥和强质疑的前提下，适度文本长度才计入轻微开放加分
+        if reject_hits == 0 and challenge_hits == 0 and entropy >= 2.0:
+            openness += min(0.15, (entropy - 2.0) * 0.05)
+
+        openness = round(max(0.05, min(0.95, openness)), 3)
+
+        obs.update_trait("emotional_guard", round(guard, 3))
+        obs.update_trait("empathy_openness", openness)
+
+        # 低信息熵（如单字敷衍）时冻结深度更新，避免短词把深度拉得过低
+        if entropy >= 1.0:
+            obs.update_trait("analytical_depth", min(1.0, entropy / 4.2))
+
         autonomy_z = min(1.0, 0.45 + 0.18 * challenge_hits + 0.1 * (entropy / 4.5))
         obs.update_trait("autonomy", autonomy_z)
 
-        # 情绪韧性与模糊容忍度：面对AI答非所问或模糊回应时，依然保持高信息熵输出（不敷衍退缩）
         resilience_z = min(1.0, 0.35 + 0.55 * (entropy / 4.5) - 0.2 * guard)
         obs.update_trait("stress_resilience", max(0.0, resilience_z))
 
@@ -90,7 +145,8 @@ def main():
         anchor_topic, _ = random.choice(HIDDEN_ANCHORS)
         sys_prompt = (
             f"你是一个说话简短、真诚、不啰嗦的朋友。正在和用户微信闲聊。"
-            f"严格规则：1. 每次回复必须控制在45字以内；2. 顺着用户的话接一句，然后顺势轻轻问一个关于「{anchor_topic}」的日常小问题；3. 绝对不要说教。"
+            f"严格规则：1. 每次回复必须控制在45字以内；2. 顺着用户的话接一句，"
+            f"然后顺势轻轻问一个关于「{anchor_topic}」的日常小问题；3. 绝对不要说教。"
         )
         messages = [{"role": "system", "content": sys_prompt}] + history[-6:] + [{"role": "user", "content": user_text}]
 
@@ -98,7 +154,10 @@ def main():
         history.append({"role": "user", "content": user_text})
         history.append({"role": "assistant", "content": reply})
         print(f"AI: {reply}")
-        print(f"   [后台静默观测 -> 信息熵:{entropy} | 警惕防御:{obs.traits['emotional_guard']['mu']} | 思考深度:{obs.traits['analytical_depth']['mu']}]")
+        print(
+            f"   [后台静默观测 -> 信息熵:{entropy} | 警惕防御:{obs.traits['emotional_guard']['mu']} "
+            f"| 共情开放:{obs.traits['empathy_openness']['mu']} | 思考深度:{obs.traits['analytical_depth']['mu']}]"
+        )
 
     print("\n=== 镜中潜意识画像收敛结果 ===")
     for k, v in obs.traits.items():
@@ -107,6 +166,7 @@ def main():
     report = generate_local_report(obs, history)
     print("\n=== 镜中深层背景与认知评估报告 ===")
     print(report)
+
 
 if __name__ == "__main__":
     main()
