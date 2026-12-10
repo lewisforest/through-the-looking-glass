@@ -191,13 +191,27 @@ function randomOpen() {
   var key = document.getElementById("apiKey").value.trim();
   if (!url || !model || !key) return alert(lang === "zh" ? "请先在上方填入 API URL、Model 和 API Key" : "Please enter API URL, Model, and Key");
 
-  var seedsZh = ["刚把一杯凉透的茶推到一边", "看着窗外天色渐暗发了会儿呆", "在等一个漫长的进度条跑完", "突然觉得现实太吵想躲进镜子里喘口气", "刚合上一本写满批注的旧笔记"];
-  var seedsEn = ["pushing aside a cup of cold coffee", "watching the light fade outside the window", "waiting for a long progress bar to finish", "stepping out of a noisy room for a quiet breather"];
+  var seedsZh = [
+  "刚把一杯凉透的茶推到一边，纠结要不要再泡一杯",
+  "在等一个漫长的进度条跑完，顺手清理了半天桌面",
+  "刚翻到一张几年前随手拍的废片，突然想起当时的事",
+  "正准备出门发现外面起风了，在想要不要折回去拿件外套",
+  "刚把一个拖了三天的琐事划掉，突然觉得空落落的",
+  "看着窗外天色渐暗发了会儿呆，才发现还没开灯"
+    ];  
+  var seedsEn = [
+  "pushing aside a cup of cold coffee, debating whether to make another one",
+  "waiting for a slow progress bar to finish and cleaning up my desktop out of boredom",
+  "stumbling across a random blurry photo from years ago on my phone",
+  "about to head out when it suddenly got windy, wondering if I should grab a jacket",
+  "finally crossing off a tiny chore I put off for three days, feeling weirdly empty",
+  "zoning out by the window until it got dark and realizing I never turned the lights on"
+  ];
   var seed = lang === "zh" ? seedsZh[Math.floor(Math.random() * seedsZh.length)] : seedsEn[Math.floor(Math.random() * seedsEn.length)];
 
   var openPrompt = lang === "zh"
-    ? "你是一个敏锐、松弛、懂人性的对话伙伴。此刻你刚" + seed + "。请以此为由头，对刚进来的老朋友说一句极自然、有画面感、不套路的开场白（35字以内，绝不出现'你好呀今天忙不忙'或客服套话）。"
-    : "You are an insightful, relaxed conversational partner currently " + seed + ". Say one natural, evocative opening line to a friend who just walked in (under 25 words, no cliches).";
+  ? "你是一个松弛、坦诚、说话不绕弯子的朋友。此刻你刚" + seed + "。以此为由头随口说一句开场白（30字以内），像平时发微信一样自然，不抒情、不讲大道理、不问‘最近忙不忙’。"
+  : "You are a chill, candid friend currently " + seed + ". Send one casual opening text (under 20 words) like messaging a close friend—keep it grounded, no poetry, no life advice, and no 'how have you been' cliches.";
 
   document.getElementById("chatLog").textContent = lang === "zh" ? "AI 正在酝酿开场白..." : "AI is thinking of an opener...";
   fetch(url, {
