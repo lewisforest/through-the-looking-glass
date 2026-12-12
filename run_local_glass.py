@@ -8,10 +8,9 @@ from session_logger import load_prior_into_observer, max_mu_delta, save_session_
 
 OLLAMA_URL = "http://localhost:11434/v1/chat/completions"
 MODEL_NAME = "qwen2.5:3b"
-ARCHIVE_PATH = "observer_archive.json"
+ARCHIVE_FILE = "observer_archive.json"
 USE_PRIOR = False  # 设为 True 可在启动时继承上一局后验均值并放宽方差
 
-# 预编译正则，避免循环内重复编译
 REJECT_PATTERN = re.compile(
     r"(关你.{0,2}事|少来|废话|尬聊|懒得|闭嘴|别问|无聊|烦不烦|没空|滚|有病|装什么|自以为是)"
 )
@@ -23,15 +22,22 @@ CHALLENGE_PATTERN = re.compile(
 )
 
 
+def _apply_prior_to_observer(obs: ConversationalObserver, prior: dict) -> None:
+    for k, info in prior.items():
+        if k in obs.traits:
+            obs.traits[k]["mu"] = info["mu"]
+            obs.traits[k]["var"] = info["var"]
+
+
 def chat_with_local_llm(messages, temperature=0.7):
     req = urllib.request.Request(
         OLLAMA_URL,
         data=json.dumps({
             "model": MODEL_NAME,
             "messages": messages,
-            "temperature": temperature
+            "temperature": temperature,
         }).encode("utf-8"),
-        headers={"Content-Type": "application/json"}
+        headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -44,10 +50,8 @@ def generate_local_report(obs, history):
         for v in obs.traits.values()
     ])
 
-    user_lines = [
-        f"{idx + 1}. {m['content']}"
-        for idx, m in enumerate(m for m in history if m["role"] == "user")
-    ]
+    user_msgs = [m["content"] for m in history if m["role"] == "user"]
+    user_lines = [f"{idx}. {content}" for idx, content in enumerate(user_msgs, start=1)]
     user_only_str = "\n".join(user_lines) if user_lines else "（无受访者发言）"
 
     full_chat_str = "\n".join([
@@ -56,7 +60,7 @@ def generate_local_report(obs, history):
     ])
 
     prompt = (
-        "你是一位严谨的认知分析助手。请严格根据【受访者实际发言】与【后台数学画像指标】撰写评估报告。\n"
+        "你是一位严谨的认知分析助手。请严格根据【受访者实际发言】与【后台数学画像指标】撰写单次对话评估报告。\n"
         "防混淆硬性规则：\n"
         "1. 只能从【受访者实际发言】中提取受访者的观点、用词、态度与背景线索；\n"
         "2. 【引导者(AI)】说的话、提到的书名/软件/建议/问题，绝对不能算作受访者说的或做的；\n"
@@ -72,26 +76,27 @@ def generate_local_report(obs, history):
         f"【完整对话对照（仅供理解语境，勿归因给受访者）】\n{full_chat_str}"
     )
 
-    print("\n[正在调用本地模型生成《镜中深层评估报告》，请稍候...]")
+    print("\n[正在调用本地模型生成《镜中单次评估报告》，请稍候...]")
     return chat_with_local_llm([{"role": "user", "content": prompt}], temperature=0.2)
 
 
 def main():
     obs = ConversationalObserver()
     if USE_PRIOR:
-        loaded = load_prior_into_observer(obs, ARCHIVE_PATH, process_noise_q=0.05)
-        if loaded:
-            print(f"[已从 {ARCHIVE_PATH} 加载历史先验并叠加过程噪声]")
+        prior = load_prior_into_observer(archive_path=ARCHIVE_FILE, process_noise=0.05)
+        if prior:
+            _apply_prior_to_observer(obs, prior)
+            print(f"[已从 {ARCHIVE_FILE} 加载历史先验并叠加过程噪声]")
 
     history = []
-    print("=== Through the Looking-Glass (本地极简版，输入 quit 查看画像并存档) ===")
+    print("=== Through the Looking-Glass (本地单局对话与分析，输入 quit 结束并存档) ===")
     opening_seeds = [
         "刚买了个挺贵但巨难用的小玩意，正纠结凑合用还是直接闲置",
         "追了一半的剧突然剧情崩了，在犹豫硬看完还是直接弃坑",
         "刚把电脑系统更新完，发现以前顺手的快捷键全变了",
         "照着教程一步步操作全对，最后出来的结果却完全跑偏了",
         "临时被放了鸽子，突然多出半天完全不知道干嘛的空白时间",
-        "看着收藏夹里存了几十篇‘以后再看’的文章，一条都没点开过"
+        "看着收藏夹里存了几十篇‘以后再看’的文章，一条都没点开过",
     ]
     seed = random.choice(opening_seeds)
     opening_prompt = (
@@ -112,7 +117,6 @@ def main():
 
         before_traits = copy.deepcopy(obs.traits)
 
-        # 1. 本地纯数学计算行为观测信号（零外部依赖）
         metrics = obs.compute_signal_metrics(user_text, latency_sec=None, backspaces=0)
         guard = metrics["guard"]
         entropy = metrics["entropy"]
@@ -123,14 +127,12 @@ def main():
         reject_hits = len(REJECT_PATTERN.findall(user_text))
         challenge_hits = len(CHALLENGE_PATTERN.findall(user_text))
 
-        # 修正警惕防御 (emotional_guard)
         if reject_hits > 0:
             guard = min(1.0, guard + 0.35 * reject_hits)
         if challenge_hits > 0:
             guard = min(1.0, guard + 0.08 * challenge_hits)
         guard_z = round(guard, 3)
 
-        # 修正共情开放 (empathy_openness)
         openness = (
             0.45
             + 0.12 * positive_hits
@@ -155,7 +157,6 @@ def main():
 
         delta_mu_max = max_mu_delta(before_traits, obs.traits)
 
-        # 2. 复用 core 中的奇偶轮切换与具象暗线引导
         sys_prompt = obs.get_system_prompt()
         recent_context = [
             {"role": m["role"], "content": m["content"]}
@@ -190,18 +191,21 @@ def main():
     for _, v in obs.traits.items():
         print(f"- {v['label']}: {v['mu']} (不确定性方差: {v['var']})")
 
-    snapshot = save_session_snapshot(
-        archive_path=ARCHIVE_PATH,
-        model_name=MODEL_NAME,
-        topic_seed=seed,
-        obs=obs,
-        history=history,
-    )
-    print(f"\n[已保存会话快照 {snapshot['session_id']} 至 {ARCHIVE_PATH}，共提取 {len(snapshot['key_utterances'])} 条关键发言]")
-
     report = generate_local_report(obs, history)
-    print("\n=== 镜中深层背景与认知评估报告 ===")
+    print("\n=== 镜中单次评估报告 ===")
     print(report)
+
+    snapshot = save_session_snapshot(
+        traits=obs.traits,
+        history=history,
+        model=MODEL_NAME,
+        topic_seed=seed,
+        archive_path=ARCHIVE_FILE,
+    )
+    print(
+        f"\n[已保存会话快照 {snapshot['session_id']} 至 {ARCHIVE_FILE}，"
+        f"共提取 {len(snapshot['key_utterances'])} 条关键发言]"
+    )
 
 
 if __name__ == "__main__":
