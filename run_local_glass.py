@@ -1,11 +1,15 @@
+import copy
 import json
 import random
 import re
 import urllib.request
-from looking_glass_core import ConversationalObserver, HIDDEN_ANCHORS
+from looking_glass_core import ConversationalObserver
+from session_logger import load_prior_into_observer, max_mu_delta, save_session_snapshot
 
 OLLAMA_URL = "http://localhost:11434/v1/chat/completions"
 MODEL_NAME = "qwen2.5:3b"
+ARCHIVE_PATH = "observer_archive.json"
+USE_PRIOR = False  # 设为 True 可在启动时继承上一局后验均值并放宽方差
 
 # 预编译正则，避免循环内重复编译
 REJECT_PATTERN = re.compile(
@@ -74,8 +78,13 @@ def generate_local_report(obs, history):
 
 def main():
     obs = ConversationalObserver()
+    if USE_PRIOR:
+        loaded = load_prior_into_observer(obs, ARCHIVE_PATH, process_noise_q=0.05)
+        if loaded:
+            print(f"[已从 {ARCHIVE_PATH} 加载历史先验并叠加过程噪声]")
+
     history = []
-    print("=== Through the Looking-Glass (本地极简版，输入 quit 查看画像) ===")
+    print("=== Through the Looking-Glass (本地极简版，输入 quit 查看画像并存档) ===")
     opening_seeds = [
         "刚买了个挺贵但巨难用的小玩意，正纠结凑合用还是直接闲置",
         "追了一半的剧突然剧情崩了，在犹豫硬看完还是直接弃坑",
@@ -101,7 +110,8 @@ def main():
         if user_text.lower() == "quit":
             break
 
-        # 1. 本地纯数学计算 5 维行为观测信号
+        before_traits = copy.deepcopy(obs.traits)
+
         # 1. 本地纯数学计算行为观测信号（零外部依赖）
         metrics = obs.compute_signal_metrics(user_text, latency_sec=None, backspaces=0)
         guard = metrics["guard"]
@@ -118,8 +128,9 @@ def main():
             guard = min(1.0, guard + 0.35 * reject_hits)
         if challenge_hits > 0:
             guard = min(1.0, guard + 0.08 * challenge_hits)
+        guard_z = round(guard, 3)
 
-        # 修正共情开放 (empathy_openness)：基准 0.45，不随纯吐槽字数暴涨
+        # 修正共情开放 (empathy_openness)
         openness = (
             0.45
             + 0.12 * positive_hits
@@ -130,10 +141,9 @@ def main():
             openness += min(0.15, (entropy - 2.0) * 0.05)
         openness = round(max(0.05, min(0.95, openness)), 3)
 
-        obs.update_trait("emotional_guard", round(guard, 3), noise_var=noise_var)
+        obs.update_trait("emotional_guard", guard_z, noise_var=noise_var)
         obs.update_trait("empathy_openness", openness, noise_var=noise_var)
 
-        # 低信息熵（如单字敷衍）时冻结深度更新，避免短词把深度拉得过低
         if entropy >= 1.0:
             obs.update_trait("analytical_depth", depth_obs, noise_var=noise_var)
 
@@ -143,27 +153,51 @@ def main():
         resilience_z = min(1.0, 0.35 + 0.55 * min(entropy / 4.5, 1.0) - 0.2 * guard)
         obs.update_trait("stress_resilience", max(0.0, resilience_z), noise_var=noise_var)
 
-        # 2. 给本地 3B 小模型喂“极短句约束 + 暗线锚点”
-        anchor_topic, _ = random.choice(HIDDEN_ANCHORS)
-        sys_prompt = (
-            f"你是一个说话简短、真诚、不啰嗦的朋友。正在和用户微信闲聊。"
-            f"严格规则：1. 每次回复必须控制在45字以内；2. 顺着用户的话接一句，"
-            f"然后顺势轻轻问一个关于「{anchor_topic}」的日常小问题；3. 绝对不要说教。"
-        )
-        messages = [{"role": "system", "content": sys_prompt}] + history[-6:] + [{"role": "user", "content": user_text}]
+        delta_mu_max = max_mu_delta(before_traits, obs.traits)
+
+        # 2. 复用 core 中的奇偶轮切换与具象暗线引导
+        sys_prompt = obs.get_system_prompt()
+        recent_context = [
+            {"role": m["role"], "content": m["content"]}
+            for m in history[-6:]
+        ]
+        messages = [{"role": "system", "content": sys_prompt}] + recent_context + [
+            {"role": "user", "content": user_text}
+        ]
 
         reply = chat_with_local_llm(messages)
-        history.append({"role": "user", "content": user_text})
+        history.append({
+            "role": "user",
+            "content": user_text,
+            "telemetry": {
+                "entropy": entropy,
+                "guard_z": guard_z,
+                "backspaces": 0,
+                "delta_mu_max": delta_mu_max,
+            },
+        })
         history.append({"role": "assistant", "content": reply})
+
         print(f"AI: {reply}")
         print(
-            f"   [后台静默观测 -> 信息熵:{entropy} | 警惕防御:{obs.traits['emotional_guard']['mu']} "
-            f"| 共情开放:{obs.traits['empathy_openness']['mu']} | 思考深度:{obs.traits['analytical_depth']['mu']}]"
+            f"   [后台静默观测 -> 信息熵:{entropy} | Δμ_max:{delta_mu_max} "
+            f"| 警惕防御:{obs.traits['emotional_guard']['mu']} "
+            f"| 共情开放:{obs.traits['empathy_openness']['mu']} "
+            f"| 思考深度:{obs.traits['analytical_depth']['mu']}]"
         )
 
     print("\n=== 镜中潜意识画像收敛结果 ===")
-    for k, v in obs.traits.items():
+    for _, v in obs.traits.items():
         print(f"- {v['label']}: {v['mu']} (不确定性方差: {v['var']})")
+
+    snapshot = save_session_snapshot(
+        archive_path=ARCHIVE_PATH,
+        model_name=MODEL_NAME,
+        topic_seed=seed,
+        obs=obs,
+        history=history,
+    )
+    print(f"\n[已保存会话快照 {snapshot['session_id']} 至 {ARCHIVE_PATH}，共提取 {len(snapshot['key_utterances'])} 条关键发言]")
 
     report = generate_local_report(obs, history)
     print("\n=== 镜中深层背景与认知评估报告 ===")
