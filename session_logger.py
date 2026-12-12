@@ -9,6 +9,10 @@ DEFAULT_LONGITUDINAL_PATH = "observer_longitudinal.json"
 DEFAULT_PROMPT_PATH = "longitudinal_prompt.txt"
 DEFAULT_MAX_VAR = 0.25
 
+OLLAMA_CHAT_URL = "http://localhost:11434/v1/chat/completions"
+DEFAULT_LOCAL_MODEL = "qwen2.5:3b"
+DEFAULT_REPORT_PATH = "longitudinal_report.txt"
+
 TRAIT_LABELS = {
     "autonomy": "独立自主与破局倾向",
     "emotional_guard": "心理防御与警惕度",
@@ -291,11 +295,6 @@ def save_session_snapshot(
     _write_json(archive_path, archive)
     refresh_longitudinal_outputs(archive)
     return snapshot
-
-OLLAMA_CHAT_URL = "http://localhost:11434/v1/chat/completions"
-DEFAULT_LOCAL_MODEL = "qwen2.5:3b"
-DEFAULT_REPORT_PATH = "longitudinal_report.txt"
-
 
 def generate_local_longitudinal_report(
     prompt_text: str,
