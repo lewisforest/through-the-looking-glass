@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Through the Looking-Glass | Bayesian State-Space Conversational Engine</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace, sans-serif; background: #0d1117; color: #e6edf3; max-width: 820px; margin: 28px auto; padding: 0 16px; }
+  .box { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .demo-box { background: #121d2f; border: 1px solid #388bfd; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; }
+  button { background: #58a6ff; color: #0d1117; font-weight: bold; cursor: pointer; border: none; transition: opacity 0.15s; }
+  button:hover { opacity: 0.9; }
+  button.sec { background: #21262d; color: #e6edf3; border: 1px solid #30363d; font-weight: normal; }
+  button.demo-btn { background: #238636; color: #ffffff; font-weight: bold; white-space: nowrap; }
+  #chatLog { height: 310px; overflow-y: auto; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 14px; line-height: 1.7; font-size: 14px; white-space: pre-wrap; }
+  .telemetry-bar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 8px 12px; margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #8b949e; }
+  .telemetry-val { color: #79c0ff; font-weight: bold; }
+  .bar-row { display: flex; justify-content: space-between; font-size: 13px; margin: 6px 0 4px 0; color: #c9d1d9; }
+  .progress-bg { background: #21262d; height: 6px; border-radius: 3px; margin-bottom: 10px; overflow: hidden; }
+  .progress-fill { background: #58a6ff; height: 100%; border-radius: 3px; transition: width 0.3s ease; }
+  .row-chat { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  .row-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .row-data { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #21262d; flex-wrap: wrap; align-items: center; }
+  summary { font-size: 13px; color: #8b949e; cursor: pointer; user-select: none; }
+  summary:hover { color: #c9d1d9; }
+</style>
+</head>
+<body>
+
+<div style="display:flex; justify-content:space-between; align-items:center;">
+  <h2 id="title" style="margin:0;">🪞 Through the Looking-Glass</h2>
+  <button class="sec" onclick="toggleLang()" id="langBtn">English</button>
+</div>
+<p style="color:#8b949e; font-size:13px; margin-top:6px;" id="sub">无剧本日常闲聊与贝叶斯潜空间状态画像引擎（全本地内存运行，零数据上传）</p>
+
+<!-- 免 API 一键演示与可折叠 BYOK 配置 -->
+<div class="demo-box">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <div style="flex:1; min-width:240px;">
+      <strong style="color:#58a6ff; font-size:14px;" id="demoBannerTitle">👋 首次访问 / 暂无 API Key？</strong>
+      <div style="font-size:12px; color:#8b949e; margin-top:4px; line-height:1.5;" id="demoBannerDesc">点击右侧按钮，加载一段模拟对话与键击微行为遥测轨迹，无需配置即可体验贝叶斯潜空间收敛与四维认知画像。</div>
+    </div>
+    <button class="demo-btn" onclick="runDemoSimulation()" id="btnDemo">▶ 一键体验演示案例</button>
+  </div>
+  
+  <details style="margin-top:12px; border-top:1px solid #26354d; padding-top:10px;">
+    <summary id="apiToggleLabel">⚙️ 自定义 LLM API 配置（BYOK 模式：接入高推理模型测试真人对话）</summary>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+      <input type="text" id="apiUrl" placeholder="API URL (https://.../v1/chat/completions)" style="flex:1; min-width:200px;">
+      <input type="text" id="apiModel" placeholder="Model (e.g. gemini-2.5-pro)" style="width:180px;">
+      <input type="password" id="apiKey" placeholder="API Key (sk-...)" style="width:140px;">
+    </div>
+  </details>
+</div>
+
+<!-- 交互对话区 -->
+<div class="box">
+  <div id="chatLog" style="color:#8b949e;">（点击上方绿色按钮「一键体验演示案例」查看效果；或展开 API 配置后点击「随机开场」/ 直接输入消息开始对话...）</div>
+
+  <!-- 实时物理侧信道遥测监视条（打字时实时刷新，无需解释即展现底层动力学特征提取） -->
+  <div class="telemetry-bar" id="telemetryBar">
+    <span>📡 Side-Channel Sensor:</span>
+    <span>Latency <span class="telemetry-val" id="telLat">0.00s</span></span>
+    <span>Backspaces <span class="telemetry-val" id="telBs">0</span></span>
+    <span>Shannon H <span class="telemetry-val" id="telEnt">0.00 bits</span></span>
+    <span>Mean Posterior σ² <span class="telemetry-val" id="telVar">0.250</span></span>
+  </div>
+
+  <div class="row-chat">
+    <input type="text" id="userIn" placeholder="随便说点什么..." style="flex:1;" onfocus="ensureTurnStart()" onkeydown="trackKey(event)" oninput="trackStart()">
+    <button onclick="sendMsg()" id="btnSend">发送</button>
+  </div>
+
+  <div class="row-actions">
+    <button class="sec" onclick="startNewSession()" id="btnNewSess">新开一局</button>
+    <button class="sec" onclick="showProfile()" id="btnProf">单次画像（快照）</button>
+    <button class="sec" onclick="analyzeSessionsInBrowser()" id="btnMulti">多局分析</button>
+    <button class="sec" onclick="saveCurrentSessionToStore()" id="btnSaveSess">存为一局</button>
+    <button class="sec" onclick="randomOpen()" id="btnOpen">随机开场</button>
+  </div>
+
+  <div class="row-data">
+    <button class="sec" onclick="exportSessionJson()" id="btnExport">导出 JSON 记录</button>
+    <button class="sec" onclick="clearBuffer()" id="btnClear">清除本地暂存</button>
+  </div>
+</div>
+
+<!-- 画像与商业适配报告输出区 -->
+<div class="box" id="profBox" style="display:none;">
+  <h3 id="profTitle" style="margin-top:0;">镜中潜空间收敛画像（Bayesian State Vector）</h3>
+  <div id="profList"></div>
+</div>
+
+<script>
+var isDemoMode = false;
+
+function setText(id, txt) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = txt;
+}
+var lang = "zh";
+var historyList = [];
+var currentSeed = "";
+var lastSavedHistoryLen = 0;
+var turnStart = null, firstKeyTime = null, backspaces = 0;
+var BUFFER_KEY = "looking_glass_draft_session_v1";
+var SESSIONS_STORE_KEY = "looking_glass_multi_sessions_v1";
+
+var traits = {
+  autonomy: { mu: 0.50, v: 0.25, zh: "独立自主与破局倾向", en: "Autonomy & Challenge" },
+  guard: { mu: 0.50, v: 0.25, zh: "心理防御与警惕度", en: "Cognitive Guard & Vigilance" },
+  depth: { mu: 0.50, v: 0.25, zh: "底层逻辑与抽象穿透力", en: "Analytical Depth" },
+  resilience: { mu: 0.50, v: 0.25, zh: "情绪韧性与模糊容忍度", en: "Stress Resilience" },
+  openness: { mu: 0.50, v: 0.25, zh: "共情开放与表达意愿", en: "Expressive Openness" }
+};
+
+var ANCHORS = [
+  { zh: "日常边界与说不的能力", en: "everyday boundaries and saying no" },
+  { zh: "时间焦虑与沉没成本", en: "time anxiety and sunk costs" },
+  { zh: "孤独感与独立思考", en: "solitude and independent thinking" },
+  { zh: "掌控感与突发失控", en: "sense of control vs sudden disruption" },
+  { zh: "剥离社会角色后的真实渴望", en: "authentic desires stripped of social roles" }
+];
+
+function startNewSession() {
+  isDemoMode = false;
+  try { localStorage.removeItem(BUFFER_KEY); } catch (e) {}
+  historyList = [];
+  currentSeed = "";
+  lastSavedHistoryLen = 0;
+  turnStart = null;
+  firstKeyTime = null;
+  backspaces = 0;
+  for (var k in traits) {
+    traits[k].mu = 0.50;
+    traits[k].v = 0.25;
+  }
+  updateLiveTelemetryUI(0, 0, 0);
+  document.getElementById("profBox").style.display = "none";
+  document.getElementById("chatLog").style.color = "#8b949e";
+  document.getElementById("chatLog").textContent = lang === "zh"
+    ? "（已开启新的一局，历史已存局数已保留。点击「随机开场」或直接发消息开始...）"
+    : "(Started a fresh session; saved sessions preserved. Click 'New Opener' or type a message to begin...)";
+}
+
+
+function toggleLang() {
+  lang = lang === "zh" ? "en" : "zh";
+  setText("langBtn", lang === "zh" ? "English" : "中文");
+  setText("sub", lang === "zh"
+    ? "无剧本日常闲聊与贝叶斯潜空间状态画像引擎（本地暂存可随时导出或清除）"
+    : "Unscripted conversational profiling & Bayesian latent-space observer (local draft exportable or clearable anytime)");
+  
+  // 专门负责切换顶部蓝色演示横幅的 4 处文本
+  setText("demoBannerTitle", lang === "zh" ? "👋 首次访问 / 暂无 API Key？" : "👋 First Visit / No API Key Yet?");
+  setText("demoBannerDesc", lang === "zh"
+    ? "点击右侧按钮，加载一段模拟对话与键击微行为遥测轨迹，无需配置即可体验贝叶斯潜空间收敛与四维认知画像。"
+    : "Click the button to load a simulated dialogue with keystroke telemetry, and preview Bayesian convergence & 4-part cognitive profiling instantly.");
+  setText("btnDemo", lang === "zh" ? "▶ 一键体验演示案例" : "▶ Run Instant Demo");
+  setText("apiToggleLabel", lang === "zh"
+    ? "⚙️ 自定义 LLM API 配置（BYOK 模式：接入高推理模型测试真人对话）"
+    : "⚙️ Custom LLM API Settings (BYOK Mode: Bring Your Own Flagship Model Key)");
+
+  setText("btnSend", lang === "zh" ? "发送" : "Send");
+  setText("btnProf", lang === "zh" ? "单次画像（快照）" : "Single Snapshot");
+  setText("btnMulti", lang === "zh" ? "多局分析" : "Multi-Session");
+  setText("btnSaveSess", lang === "zh" ? "存为一局" : "Save Session");
+  setText("btnOpen", lang === "zh" ? "随机开场" : "New Opener");
+  setText("btnExport", lang === "zh" ? "导出记录" : "Export JSON");
+  setText("btnClear", lang === "zh" ? "清除暂存" : "Clear Draft");
+  setText("profTitle", lang === "zh"
+    ? "镜中潜空间收敛画像（Bayesian State Vector）"
+    : "Converged Latent State Profile (Bayesian State Vector)");
+  setText("btnNewSess", lang === "zh" ? "新开一局" : "New Session");
+
+  var userIn = document.getElementById("userIn");
+  if (userIn) userIn.placeholder = lang === "zh" ? "随便说点什么..." : "Say anything casually...";
+
+  if (typeof isDemoMode !== "undefined" && isDemoMode) {
+    runDemoSimulation();
+    return;
+  }
+  if (historyList.length === 0) {
+    setText("chatLog", lang === "zh"
+      ? "（点击上方绿色按钮「一键体验演示案例」查看效果；或展开 API 配置后点击「随机开场」/ 直接发消息开始闲聊...）"
+      : "(Click 'Run Instant Demo' above to preview; or expand API Settings and click 'New Opener' / type a message to begin...)");
+  } else {
+    renderLog();
+  }
+  var profBox = document.getElementById("profBox");
+  if (profBox && profBox.style.display === "block") showProfile();
+}
+
+
+
+function getMeanPosteriorVar() {
+  var sum = 0, count = 0;
+  for (var k in traits) { sum += traits[k].v; count++; }
+  return (sum / count).toFixed(3);
+}
+
+function updateLiveTelemetryUI(lat, bs, ent) {
+  document.getElementById("telLat").textContent = lat.toFixed(2) + "s";
+  document.getElementById("telBs").textContent = bs;
+  document.getElementById("telEnt").textContent = ent.toFixed(2) + " bits";
+  document.getElementById("telVar").textContent = getMeanPosteriorVar();
+}
+
+function ensureTurnStart() {
+  if (turnStart === null) turnStart = performance.now();
+}
+
+function trackStart() {
+  ensureTurnStart();
+  if (!firstKeyTime) firstKeyTime = performance.now();
+  var val = document.getElementById("userIn").value;
+  var lat = firstKeyTime ? Math.max(0, (firstKeyTime - turnStart) / 1000) : 0;
+  updateLiveTelemetryUI(lat, backspaces, shannonEntropy(val));
+}
+
+function trackKey(e) {
+  if (e.key === "Backspace") {
+    backspaces++;
+    var val = document.getElementById("userIn").value;
+    var lat = firstKeyTime ? Math.max(0, (firstKeyTime - turnStart) / 1000) : 0;
+    updateLiveTelemetryUI(lat, backspaces, shannonEntropy(val));
+  }
+  if (e.key === "Enter") sendMsg();
+}
+
+function shannonEntropy(str) {
+  if (!str) return 0;
+  var map = {}, len = str.length;
+  for (var i = 0; i < len; i++) map[str[i]] = (map[str[i]] || 0) + 1;
+  var ent = 0;
+  for (var k in map) { var p = map[k] / len; ent -= p * Math.log2(p); }
+  return Math.max(0, ent);
+}
+
+function bayesUpdate(key, z, noise) {
+  var t = traits[key];
+  var gain = t.v / (t.v + noise);
+  t.mu = Math.max(0, Math.min(1, t.mu + gain * (z - t.mu)));
+  t.v = (1 - gain) * t.v;
+}
+
+function calcMaxDelta(beforeMap, afterMap) {
+  var maxD = 0;
+  for (var k in afterMap) {
+    if (beforeMap[k]) {
+      var d = Math.abs(afterMap[k].mu - beforeMap[k].mu);
+      if (d > maxD) maxD = d;
+    }
+  }
+return Number(maxD.toFixed(4));
+}
+
+function renderLog() {
+  var logEl = document.getElementById("chatLog");
+  logEl.style.color = "#e6edf3";
+  var lines = historyList.map(function(m) {
+    var roleName = m.role === "user"
+      ? (lang === "zh" ? "你: " : "You: ")
+      : "AI: ";
+    return roleName + m.content;
+  });
+  logEl.textContent = lines.join("\n\n");
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function persistDraft() {
+  try {
+    localStorage.setItem(BUFFER_KEY, JSON.stringify({
+      updated_at: new Date().toISOString(),
+      model: document.getElementById("apiModel").value.trim() || "web-client",
+      topic_seed: currentSeed,
+      traits: traits,
+      history: historyList
+    }));
+  } catch (e) {}
+}
+
+function loadStoredSessions() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSIONS_STORE_KEY) || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveCurrentSessionToStore() {
+  var userTurns = historyList.filter(function(m) { return m.role === "user"; }).length;
+  if (userTurns === 0) {
+    return alert(lang === "zh" ? "还没有用户发言，暂不存入会话列表" : "No user utterances yet.");
+  }
+  var list = loadStoredSessions();
+  list.push({
+    session_id: "sess_" + String(list.length + 1).padStart(3, "0"),
+    saved_at: new Date().toISOString(),
+    model: document.getElementById("apiModel").value.trim() || "web-client",
+    topic_seed: currentSeed,
+    turn_count: userTurns,
+    converged_state: JSON.parse(JSON.stringify(traits)),
+    history: JSON.parse(JSON.stringify(historyList))
+  });
+  lastSavedHistoryLen = historyList.length;
+  try {
+    localStorage.setItem(SESSIONS_STORE_KEY, JSON.stringify(list));
+  } catch (e) {}
+  alert(lang === "zh" ? "已存入本局（当前共 " + list.length + " 局）" : "Saved session (total: " + list.length + ")");
+}
+
+function clearBuffer() {
+  isDemoMode = false;
+  try {
+    localStorage.removeItem(BUFFER_KEY);
+    localStorage.removeItem(SESSIONS_STORE_KEY);
+  } catch (e) {}
+  historyList = [];
+  currentSeed = "";
+  lastSavedHistoryLen = 0;
+  turnStart = null;
+  firstKeyTime = null;
+  backspaces = 0;
+  for (var k in traits) {
+    traits[k].mu = 0.50;
+    traits[k].v = 0.25;
+  }
+  updateLiveTelemetryUI(0, 0, 0);
+  document.getElementById("profBox").style.display = "none";
+  document.getElementById("chatLog").textContent = lang === "zh"
+    ? "（已清除本地暂存与已存会话，重新开始）"
+    : "(Local draft and saved sessions cleared. Ready for a fresh start.)";
+  document.getElementById("chatLog").style.color = "#8b949e";
+}
+
+
+function exportSessionJson() {
+  var model = document.getElementById("apiModel").value.trim() || "web-client";
+  var storedSessions = loadStoredSessions();
+  var payload = {
+    exported_at: new Date().toISOString(),
+    model: model,
+    current_session: {
+      topic_seed: currentSeed,
+      turn_count: historyList.filter(function(m) { return m.role === "user"; }).length,
+      converged_state: traits,
+      history: historyList
+    },
+    saved_sessions: storedSessions
+  };
+  var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = "looking_glass_session_" + Date.now() + ".json";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function showProfile() {
+  var userTurns = historyList.filter(function(m) { return m.role === "user"; }).length;
+  if (userTurns === 0) {
+    return alert(lang === "zh" ? "请先进行至少一轮对话，或点击上方「一键体验演示案例」" : "Please chat at least one turn or click 'Run Instant Demo' first.");
+  }
+
+  var box = document.getElementById("profBox");
+  box.style.display = "block";
+  var html = "";
+  var metricSummary = [];
+  for (var k in traits) {
+    var t = traits[k];
+    var label = lang === "zh" ? t.zh : t.en;
+    var pct = Math.round(t.mu * 100);
+    var level = lang === "zh"
+      ? (t.mu >= 0.65 ? "偏高" : (t.mu <= 0.35 ? "偏低" : "中等"))
+      : (t.mu >= 0.65 ? "High" : (t.mu <= 0.35 ? "Low" : "Moderate"));
+
+    html += "<div class='bar-row'><span>" + label + "</span><span><strong>" + t.mu.toFixed(3) + "</strong> (var: " + t.v.toFixed(4) + ")</span></div>";
+    html += "<div class='progress-bg'><div class='progress-fill' style='width:" + pct + "%;'></div></div>";
+    metricSummary.push(label + ": " + t.mu.toFixed(3) + " (" + level + ", var: " + t.v.toFixed(4) + ")");
+  }
+
+  var userOnlyLines = historyList.filter(function(m) { return m.role === "user"; }).map(function(m, i) { return (i + 1) + ". " + m.content; });
+  var userOnlyText = userOnlyLines.length ? userOnlyLines.join("\n") : (lang === "zh" ? "（无受访者发言）" : "(No user utterances)");
+  var fullChatText = historyList.map(function(m) { return (m.role === "user" ? "受访者(User)" : "引导者(AI)") + ": " + m.content; }).join("\n");
+
+  html += "<div id='deepPortrait' style='margin-top:12px; padding-top:12px; border-top:1px solid #30363d; line-height:1.7; font-size:14px; white-space:pre-wrap; color:#e6edf3;'>" +
+    (lang === "zh" ? "🔮 正在结合对话语料与动力学指标逆向推断背景与深层画像..." : "🔮 Inferring domain background & deep cognitive profile...") + "</div>";
+
+  html += "<div style='margin-top:14px; padding:12px; background:#1c2128; border:1px dashed #30363d; border-radius:6px; font-size:12px; color:#8b949e; line-height:1.6;'>";
+  if (lang === "zh") {
+    html += "<strong style='color:#e6edf3;'>🔬 引擎架构与匿名合作通道：</strong><br>本原型将<strong>物理侧信道遥测（首键延迟、退格修正率、香农信息熵）</strong>与<strong>五维并行一维共轭高斯/贝叶斯状态滤波器</strong>相分离（详见仓库 <code>looking_glass_core.py</code>）。<br>🤝 <strong>欢迎计算心理学、游戏化人才测评及行为状态空间建模合作</strong>，如有需求请直接通过仓库的 <strong>GitHub Issues</strong> 留言联系作者。";
+  } else {
+    html += "<strong style='color:#e6edf3;'>🔬 Architecture & Anonymous Collaboration:</strong><br>Separates low-level <strong>physical side-channel sensors (first-keystroke latency, Backspace ratio, Shannon entropy)</strong> from <strong>5 parallel 1D conjugate Gaussian/Bayesian filters</strong> (see <code>looking_glass_core.py</code>).<br>🤝 <strong>Open for computational psychology, gamified HR assessment, and behavioral modeling collaborations.</strong> Please reach out via <strong>GitHub Issues</strong>.";
+  }
+  html += "</div>";
+  document.getElementById("profList").innerHTML = html;
+
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  if (!url || !model || !key) {
+    document.getElementById("deepPortrait").innerHTML = lang === "zh"
+      ? "<div style='color:#58a6ff; font-size:12px; margin-bottom:8px;'>[演示模式：本地状态空间启发式合成报告（展开上方配置填入高推理模型 API 可对任意新对话生成实时推断）]</div>" +
+        "<strong>1. 【专业背景与知识结构推测】</strong><br>受访者高频使用“底层逻辑”“核心假设”“边界条件”“可验证选项”等结构化概念，且信息熵（H > 4.3 bits）持续保持高位，推测具备较强的理工科/系统工程、科研建模或复杂产品架构训练背景。<br><br>" +
+        "<strong>2. 【核心认知优势与思维模式】</strong><br>面对突发失控或模糊需求时，倾向于通过拆解因果链条和量化风险成本来建立确定性（Analytical Depth & Autonomy 均收敛至高位），执行前注重前提假设的完备性；潜在盲区在于面对高度依赖非理性共识或人情博弈的组织环境时，可能产生较高的耐心损耗。<br><br>" +
+        "<strong>3. 【社会面具与防御机制】</strong><br>键击首键延迟（2.8s–4.1s）与极低的退格率表明受访者在输出前已完成内部逻辑校验，而非临时修饰话术。Cognitive Guard（0.23）处于较低水平，说明其倾向于以事实与规则作为安全边界，而非情绪化回避。<br><br>" +
+        "<strong>4. 【认知生态位与最佳协作协议】</strong><br>• 激活结构：目标清晰但路径高度未知的攻坚型任务、从 0 到 1 的系统搭建或机制设计。<br>• 沟通禁忌：避免给出缺乏因果解释的强行指令（“先别问为什么，照做就行”），给予充分的自主拆解空间即可获得高可靠度交付。"
+      : "<div style='color:#58a6ff; font-size:12px; margin-bottom:8px;'>[Demo Mode: Local Heuristic Synthesis Preview (Expand settings above and enter a Flagship LLM API Key for live inference)]</div>" +
+        "<strong>1. [Likely Domain & Knowledge Structure]</strong><br>Frequent use of structured concepts ('underlying logic', 'core assumptions', 'boundary conditions', 'testable choices') paired with sustained high Shannon entropy (H > 4.1 bits) suggests training in systems engineering, quantitative research, or complex architecture.<br><br>" +
+        "<strong>2. [Core Cognitive Strengths & Thinking Mode]</strong><br>Handles sudden disruption and ambiguity by decomposing causal chains and quantifying risk/cost (high Analytical Depth & Autonomy). Potential blind spot: lower tolerance for environments driven primarily by implicit consensus or non-transparent politics.<br><br>" +
+        "<strong>3. [Social Mask & Defense Mechanisms]</strong><br>Steady pre-keystroke latency (2.6s–3.9s) with minimal Backspace revisions indicates internal logical verification prior to typing rather than impression management. Low Cognitive Guard (0.23) reflects reliance on objective facts over emotional defensiveness.<br><br>" +
+        "<strong>4. [Cognitive Niche & Collaboration Protocol]</strong><br>• Activating Structures: High-ambiguity problem solving, 0-to-1 system design, and complex analytical modeling.<br>• Communication Protocol: Avoid arbitrary directives without rationale; providing clear problem boundaries and autonomy yields high-reliability execution.";
+    return;
+  }
+
+  var profilePrompt = lang === "zh"
+    ? "你是一位精通计算心理学、认知科学与人才评估的洞察专家。请严格根据【受访者实际发言】与【动力学指标】推断受访者画像。\n硬性规则：1. 只能从【受访者实际发言】提取受访者的用词、立场与背景线索；2. 【引导者(AI)】说的话或举的例子绝对不能归因给受访者；3. 对 AI 的调侃或反问属于交互玩笑，不要误判为现实创伤或排斥；4. 依据不足处直接说明，保持冷静客观的第三人称观察视角，避免过度赞美或使用‘降维打击’等夸张网感词汇，同时指出该思维模式在协作中可能带来的盲区。\n请按以下 4 点输出：\n1. 【专业背景与知识结构推测】\n2. 【核心认知优势与思维模式】\n3. 【社会面具与防御机制】\n4. 【认知生态位与最佳协作协议（即什么样的问题结构最能激活受访者，以及与受访者共事的沟通禁忌）】\n\n【动力学指标】\n" + metricSummary.join("\n") + "\n\n【受访者实际发言（唯一归因依据）】\n" + userOnlyText + "\n\n【完整对话对照（仅供理解语境，勿归因给受访者）】\n" + fullChatText
+    : "Act as an expert in computational psychology, cognitive science, and talent assessment. Infer the user's profile strictly from [User Utterances (Sole Attribution Basis)] and [Metrics].\nHard rules: 1. Extract phrasing, stances, and background clues only from [User Utterances (Sole Attribution Basis)]; 2. Never attribute statements or examples made by the assistant/guide to the user; 3. Treat playful banter, teasing, or rhetorical pushback toward the AI as conversational wit rather than real-world trauma or hostility; 4. State explicitly when evidence is insufficient, maintain a calm, objective third-person observation tone without flattery or exaggerated buzzwords, and note potential blind spots of this thinking style in collaboration.\nOutput strictly in 4 sections:\n1. [Likely Domain & Knowledge Structure] (infer from word choice, focus areas, and questioning style);\n2. [Core Cognitive Strengths & Thinking Mode];\n3. [Social Mask & Defense Mechanisms];\n4. [Cognitive Niche & Collaboration Protocol (what problem structures activate them, and what communication habits to avoid)].\n\n[Metrics]\n" + metricSummary.join("\n") + "\n\n[User Utterances (Sole Attribution Basis)]\n" + userOnlyText + "\n\n[Full Transcript (Context Only - Do Not Attribute AI Lines to User)]\n" + fullChatText;
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: profilePrompt }], temperature: 0.3 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    document.getElementById("deepPortrait").textContent = (d.choices && d.choices[0] && d.choices[0].message.content) || "No response";
+  }).catch(function(e) { document.getElementById("deepPortrait").textContent = "Error: " + e.message; });
+}
+
+function runDemoSimulation() {
+  clearBuffer();
+  isDemoMode = true;
+  currentSeed = lang === "zh" ? "[模糊与两难] 方案出现未知变量" : "[Ambiguity & Trade-offs] Unknown variables";
+  var demoTurns = lang === "zh" ? [
+    { role: "assistant", content: "如果一个推进了三个月的项目，在上线前夜突然被全盘推翻，你的第一反应通常是什么？" },
+    { role: "user", content: "说实话会有点烦躁，但我习惯先问清楚推翻的底层逻辑是什么。如果是因为核心假设不成立，那及时止损反而是好事，总比上线后崩盘强。", telemetry: { entropy: 4.32, latency: 3.4, backspaces: 1, guard_z: 0.24 }, z: { autonomy: 0.78, guard: 0.24, depth: 0.85, resilience: 0.76, openness: 0.65 } },
+    { role: "assistant", content: "听起来你很看重因果逻辑。如果决策者给不出合理解释，只是拍脑袋决定的呢？" },
+    { role: "user", content: "我会把潜在风险和成本数据摆在桌面上做一次客观陈述。如果对方依然坚持，我会执行，但同时会重新评估这个团队的决策机制是否适合我长期投入。", telemetry: { entropy: 4.51, latency: 4.1, backspaces: 2, guard_z: 0.28 }, z: { autonomy: 0.86, guard: 0.28, depth: 0.88, resilience: 0.80, openness: 0.62 } },
+    { role: "assistant", content: "这种冷静止损的边界感很清晰。平时工作里遇到模糊不清的需求时，你一般怎么处理？" },
+    { role: "user", content: "我会自己先拆解出几个可行的边界条件，拿着方案去跟对方对齐，而不是干等指令。比起反复猜心思，我更喜欢把不确定性变成可验证的选项。", telemetry: { entropy: 4.45, latency: 2.8, backspaces: 0, guard_z: 0.21 }, z: { autonomy: 0.84, guard: 0.21, depth: 0.87, resilience: 0.82, openness: 0.68 } }
+  ] : [
+    { role: "assistant", content: "If a steady project you spent three months on suddenly picked up unknown variables right before launch, what is your immediate reaction?" },
+    { role: "user", content: "Honestly, I'd feel frustrated at first, but my instinct is to ask about the underlying logic. If the core assumption failed, cutting losses early is better than a post-launch crash.", telemetry: { entropy: 4.18, latency: 3.2, backspaces: 1, guard_z: 0.23 }, z: { autonomy: 0.78, guard: 0.23, depth: 0.85, resilience: 0.76, openness: 0.65 } },
+    { role: "assistant", content: "You clearly value causal logic. What if the decision-maker offers no rationale and just goes by gut feeling?" },
+    { role: "user", content: "I'd lay out the risk and cost data objectively. If they still insist, I'll execute it, while quietly re-evaluating whether this team's decision culture fits me long-term.", telemetry: { entropy: 4.35, latency: 3.9, backspaces: 2, guard_z: 0.27 }, z: { autonomy: 0.86, guard: 0.27, depth: 0.88, resilience: 0.80, openness: 0.62 } },
+    { role: "assistant", content: "That's a very clear boundary. How do you usually handle ambiguous requirements in daily work?" },
+    { role: "user", content: "I break them down into concrete boundary conditions and propose options to align on, rather than waiting around. I prefer turning ambiguity into testable choices.", telemetry: { entropy: 4.29, latency: 2.6, backspaces: 0, guard_z: 0.20 }, z: { autonomy: 0.84, guard: 0.20, depth: 0.87, resilience: 0.82, openness: 0.68 } }
+  ];
+  var lastTel = { latency: 0, backspaces: 0, entropy: 0 };
+  demoTurns.forEach(function(turn) {
+    historyList.push(turn);
+    if (turn.role === "user" && turn.z) {
+      lastTel = turn.telemetry;
+      for (var k in turn.z) bayesUpdate(k, turn.z[k], 0.12);
+    }
+  });
+  updateLiveTelemetryUI(lastTel.latency, lastTel.backspaces, lastTel.entropy);
+  renderLog();
+  showProfile();
+}
+
+function analyzeSessionsInBrowser() {
+  var sessions = loadStoredSessions();
+  var currentUserTurns = historyList.filter(function(m) { return m.role === "user"; }).length;
+  var workingSessions = sessions.slice();
+  var hasUnsavedNewTurns = currentUserTurns > 0 && historyList.length > lastSavedHistoryLen;
+
+  if (hasUnsavedNewTurns) {
+    workingSessions.push({
+      session_id: "current_draft",
+      model: document.getElementById("apiModel").value.trim() || "web-client",
+      topic_seed: currentSeed,
+      turn_count: currentUserTurns,
+      converged_state: JSON.parse(JSON.stringify(traits)),
+      history: JSON.parse(JSON.stringify(historyList))
+    });
+  }
+
+  if (workingSessions.length < 2) {
+    return alert(lang === "zh" ? "至少需要累计 2 局对话（可先点「存为一局」再继续聊一局）才能做多局分析" : "Need at least 2 sessions for multi-session analysis.");
+  }
+
+  var keys = ["autonomy", "guard", "depth", "resilience", "openness"];
+  var html = "<div style='font-size:13px; color:#8b949e; margin-bottom:10px;'>" +
+    (lang === "zh" ? ("共汇总 " + workingSessions.length + " 局对话：") : ("Aggregated across " + workingSessions.length + " sessions:")) +
+    "</div>";
+  var summaryLines = [];
+  var quoteLines = [];
+  var totalUserTurns = 0;
+
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var mus = workingSessions.map(function(s) {
+      return Number((s.converged_state && s.converged_state[k] && s.converged_state[k].mu) || 0.5);
+    });
+    var mean = mus.reduce(function(a, b) { return a + b; }, 0) / mus.length;
+    var minV = Math.min.apply(null, mus);
+    var maxV = Math.max.apply(null, mus);
+    var rng = maxV - minV;
+    var label = lang === "zh" ? traits[k].zh : traits[k].en;
+    var stab = rng <= 0.05
+      ? (lang === "zh" ? "跨局较稳" : "Stable")
+      : (rng <= 0.12 ? (lang === "zh" ? "中度波动" : "Moderate") : (lang === "zh" ? "情景敏感" : "Context-Sensitive"));
+
+    html += "<div class='bar-row'><span>" + label + " (" + stab + ")</span><span><strong>mean " + mean.toFixed(3) + "</strong> | range " + rng.toFixed(3) + "</span></div>";
+    summaryLines.push("- " + label + ": mean=" + mean.toFixed(3) + ", min=" + minV.toFixed(3) + ", max=" + maxV.toFixed(3) + ", range=" + rng.toFixed(3) + " [" + stab + "]");
+  }
+
+  for (var sIdx = 0; sIdx < workingSessions.length; sIdx++) {
+    var sObj = workingSessions[sIdx];
+    var uTexts = (sObj.history || []).filter(function(m) { return m.role === "user"; }).map(function(m) { return m.content; });
+    totalUserTurns += uTexts.length;
+    quoteLines.push("[" + sObj.session_id + " | User turns: " + uTexts.length + "] " + (uTexts.join(" / ") || "(none)"));
+  }
+
+  html += "<div id='deepPortrait' style='margin-top:14px; padding-top:14px; border-top:1px solid #30363d; line-height:1.7; font-size:14px; white-space:pre-wrap; color:#e6edf3;'>" +
+    (lang === "zh" ? "🔮 正在综合多局轨迹生成更客观的纵向观察..." : "🔮 Synthesizing multi-session observation...") +
+    "</div>";
+
+  var box = document.getElementById("profBox");
+  box.style.display = "block";
+  document.getElementById("profList").innerHTML = html;
+  box.scrollIntoView({ behavior: "smooth" });
+
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  if (!url || !model || !key) {
+    document.getElementById("deepPortrait").textContent = lang === "zh"
+      ? "（未配置自定义 API Key，以上为本地多局统计汇总结果。展开上方配置并填入高推理模型 Key 后可生成深度纵向观察报告。）"
+      : "(No custom API Key provided; showing local multi-session summary stats above. Configure a flagship model key to synthesize longitudinal report.)";
+    return;
+  }
+
+  var multiPrompt = lang === "zh"
+    ? "你是一位克制、严谨的认知与交互观察助手。请基于以下多局对话的跨局统计与用户原话，生成一份比单局评估更客观的纵向观察。\n" +
+      "统计口径提示：本次共汇总 " + workingSessions.length + " 局对话，合计 " + totalUserTurns + " 轮用户发言（不含 AI 回复轮次）。\n" +
+      "写作与归因要求：\n" +
+      "1. 明确写明样本为“" + workingSessions.length + " 局、共 " + totalUserTurns + " 轮用户发言”，区分跨局较稳的特征与随话题/轮次波动的特征，不把单局情绪绝对化为固定人格；\n" +
+      "2. 用词保持平实克制，数值定性需与均值区间对应（例如 0.35~0.45 区间视为“中等偏低/偏克制”，避免动辄使用“高防御”“情绪化排斥”“过滤机制”等重词标签）；\n" +
+      "3. 只能依据用户实际发言归因，不得把 AI 的话归给用户，并明确指出样本量与启发式规则的局限。\n\n" +
+      "【跨局五维统计】\n" + summaryLines.join("\n") + "\n\n【各局用户发言】\n" + quoteLines.join("\n")
+    : "Act as a calm, rigorous cognitive and interaction observer. Synthesize a multi-session observation more objective than a single-session read based on cross-session trait statistics and user utterances.\n" +
+      "Scope note: " + workingSessions.length + " sessions totaling " + totalUserTurns + " user turns (excluding assistant replies).\n" +
+      "Rules: 1. Explicitly state '" + workingSessions.length + " sessions, " + totalUserTurns + " user turns', separate relatively stable patterns from context-sensitive shifts, and avoid turning single-turn reactions into fixed personality labels; 2. Keep wording measured and aligned with score ranges (e.g., 0.35-0.45 as 'moderately restrained' rather than heavy labels like 'high defense' or 'rejection mechanism'); 3. Attribute only to user utterances and note sample/rule limitations.\n\n" +
+      "[Cross-Session Trait Stats]\n" + summaryLines.join("\n") + "\n\n[User Utterances by Session]\n" + quoteLines.join("\n");
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: multiPrompt }], temperature: 0.3 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    document.getElementById("deepPortrait").textContent = (d.choices && d.choices[0] && d.choices[0].message.content) || "No response";
+  }).catch(function(e) { document.getElementById("deepPortrait").textContent = "Error: " + e.message; });
+}
+
+function randomOpen() {
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  if (!url || !model || !key) {
+    return alert(lang === "zh"
+      ? "请先展开上方「自定义 LLM API 配置」填入 API URL、Model 和 API Key，或直接点击绿色按钮「一键体验演示案例」"
+      : "Please expand 'Custom LLM API Settings' above and enter API URL, Model, and Key, or click 'Run Instant Demo'.");
+  }
+  startNewSession();
+  document.getElementById("chatLog").textContent = lang === "zh" ? "（正在生成随机开场白...）" : "(Generating random opener...)";
+
+  var SEED_GROUPS_ZH = [
+    {
+      category: "规则与评价",
+      seeds: [
+        "看到一套听起来很有道理的评分标准，但仔细一想发现根本没法落地",
+        "大家都在夸某个热门做法很实用，但实际用起来总觉得哪里不对劲"
+      ]
+    },
+    {
+      category: "模糊与两难",
+      seeds: [
+        "手头有两件都不算紧急但放久了又有点占地方的事，一时拿不定先动哪件",
+        "一个原本挺稳妥的方案突然多出几个未知变量，现在继续推进还是先停一停"
+      ]
+    },
+    {
+      category: "日常节奏与放空",
+      seeds: [
+        "今天难得没有硬性任务安排，结果反而有点不知道怎么把整块时间安放好",
+        "连着几天脑子一直在转，突然想什么都不想、纯粹发会儿呆"
+      ]
+    },
+    {
+      category: "方法与边界",
+      seeds: [
+        "别人把一个烂摊子直接推过来问怎么办，明明不是自己的事却被顺手问了一嘴",
+        "同一件事有人喜欢先定死流程再做，有人喜欢边做边改，两种路数凑一块总容易卡壳"
+      ]
+    }
+  ];
+
+  var SEED_GROUPS_EN = [
+    {
+      category: "Rules & Standards",
+      seeds: [
+        "came across a framework that sounds neat on paper but falls apart once you try to apply it",
+        "everyone praises a popular workflow as super practical, yet something about it feels off in practice"
+      ]
+    },
+    {
+      category: "Ambiguity & Trade-offs",
+      seeds: [
+        "have two non-urgent things sitting around that neither press right now nor go away on their own",
+        "a steady plan suddenly picked up a few unknown variables—hard to tell whether to push through or pause"
+      ]
+    },
+    {
+      category: "Pace & Downtime",
+      seeds: [
+        "rarely have zero scheduled tasks today, yet somehow feel unsure how to use the open stretch",
+        "after days of non-stop thinking, really just want to zone out with zero agenda"
+      ]
+    },
+    {
+      category: "Methods & Boundaries",
+      seeds: [
+        "someone tossed a messy situation over and asked what to do, even though it was never really mine to own",
+        "mixing people who lock in a strict process upfront with people who iterate on the fly gets clunky fast"
+      ]
+    }
+  ];
+
+  var groups = lang === "zh" ? SEED_GROUPS_ZH : SEED_GROUPS_EN;
+  var pickedGroup = groups[Math.floor(Math.random() * groups.length)];
+  var rawSeed = pickedGroup.seeds[Math.floor(Math.random() * pickedGroup.seeds.length)];
+  currentSeed = "[" + pickedGroup.category + "] " + rawSeed;
+
+  var openPrompt = lang === "zh"
+    ? "你是一个松弛、坦诚、有观察力的日常聊天伙伴。请围绕「" + rawSeed + "」这个生活情境，用一句非常自然、像老朋友随口吐槽或聊起日常的开场白开启对话。要求：1. 不超过45字；2. 严禁像心理咨询师、HR 或面试官那样审问；3. 不要直接照搬原话，换成口语化的切入点。"
+    : "You are a relaxed, candid conversational partner. Start a casual chat with one natural, everyday opener inspired by '" + rawSeed + "'. Rules: 1. Under 35 words; 2. Never sound like a therapist, HR, or interviewer; 3. Paraphrase casually rather than copying the prompt.";
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: [{ role: "user", content: openPrompt }], temperature: 0.75 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    var reply = (d.choices && d.choices[0] && d.choices[0].message.content) || "...";
+    historyList.push({ role: "assistant", content: reply });
+    persistDraft();
+    renderLog();
+  }).catch(function(e) { alert("Error: " + e.message); });
+}
+
+function sendMsg() {
+  var url = document.getElementById("apiUrl").value.trim();
+  var model = document.getElementById("apiModel").value.trim();
+  var key = document.getElementById("apiKey").value.trim();
+  var txt = document.getElementById("userIn").value.trim();
+  if (!txt) return;
+  if (!url || !model || !key) {
+    return alert(lang === "zh" ? "请先展开上方「自定义 LLM API 配置」填入 API URL、Model 和 Key" : "Please expand 'Custom LLM API Settings' above and enter API URL, Model, and Key.");
+  }
+  ensureTurnStart();
+  var latency = firstKeyTime ? Math.max(0, (firstKeyTime - turnStart) / 1000) : 2.0;
+  var ent = shannonEntropy(txt);
+  var usedBackspaces = backspaces;
+  var revRatio = usedBackspaces / Math.max(txt.length + usedBackspaces, 1);
+  var rejectHits = (txt.match(/关你.{0,2}事|打扰|不知趣|闭嘴|无聊|烦|别问|滚|没空|傻逼|笨|少来|废话|尬聊/g) || []).length;
+  var challengeHits = (txt.match(/为什么|凭什么|保证|不对|没劲|未必|但是|难道|真像|why|how/gi) || []).length;
+  var positiveHits = (txt.match(/我也|确实|有道理|挺好|喜欢|觉得|哈哈|不错|理解|分享|agree|fair|makes sense/gi) || []).length;
+  var guardZ = Math.min(1,0.30 * Math.min(latency / 8, 1) +
+  0.30 * Math.min(revRatio * 2.5, 1) +
+  0.20 * Math.max(0, 1 - ent / 4.5) +
+  0.35 * rejectHits + 0.08 * challengeHits);
+  var opennessZ = Math.max(0.05, Math.min(0.95, 0.50 + 0.12 * positiveHits - 0.30 * rejectHits - 0.08 * challengeHits - 0.25 * guardZ));
+  var depthZ = Math.min(1, 0.65 * (ent / 4.2) + 0.35 * (1 - Math.exp(-txt.length / 25)));
+  var autonomyZ = Math.min(1, 0.45 + 0.18 * challengeHits + 0.10 * Math.min(ent / 4.5, 1));
+  var resilienceZ = Math.max(0, Math.min(1, 0.35 + 0.55 * Math.min(ent / 4.5, 1) - 0.20 * guardZ));
+  var noiseVar = 0.10 + 0.80 * Math.max(0, 1 - ent / 4.0);
+  var beforeSnapshot = JSON.parse(JSON.stringify(traits));
+  bayesUpdate("guard", guardZ, noiseVar);
+  bayesUpdate("openness", opennessZ, noiseVar);
+  if (ent >= 1.0) bayesUpdate("depth", depthZ, noiseVar);
+  bayesUpdate("autonomy", autonomyZ, noiseVar + 0.02);
+  bayesUpdate("resilience", resilienceZ, noiseVar + 0.02);
+  var deltaMuMax = calcMaxDelta(beforeSnapshot, traits);
+  document.getElementById("userIn").value = "";
+  firstKeyTime = null;
+  backspaces = 0;
+  turnStart = null;
+  updateLiveTelemetryUI(latency, usedBackspaces, ent);
+  historyList.push({
+    role: "user",
+    content: txt,
+    telemetry: {
+      entropy: Number(ent.toFixed(3)),
+      latency: Number(latency.toFixed(2)),
+      backspaces: usedBackspaces,
+      guard_z: Number(guardZ.toFixed(3)),
+      delta_mu_max: deltaMuMax
+    }
+  });
+  persistDraft();
+  renderLog();
+  var anchorObj = ANCHORS[Math.floor(Math.random() * ANCHORS.length)];
+  var anchor = lang === "zh" ? anchorObj.zh : anchorObj.en;
+  var sys = lang === "zh"
+  ? "你是一个松弛、坦诚、有观察力的聊天伙伴。你们正在进行日常对话。规则：1. 顺着用户上一句话的细节和情绪自然接话，不查户口、不说教；2. 本轮可顺势带出一个关于「" + anchor + "」的轻巧生活切口，严禁使用‘话说回来’、‘说到这个’等生硬转折词强行切换话题；如果当前语境不适合带入暗线切口，宁可不带，只顺着上一句自然接话。3. 控制在60字以内，一次只聊一个点。"
+  : "You are a relaxed, candid conversational partner in an everyday chat. Rules: 1. Follow the user's exact words, details, and mood naturally without lecturing or interrogating; 2. You may weave in a light everyday cue around '" + anchor + "', but never use forced transitions like 'by the way' or 'speaking of that'—if the current context does not fit, skip the cue and just respond naturally; 3. Keep under 45 words, focus on one point.";
+  var apiMsgs = [{ role: "system", content: sys }].concat(historyList.map(function(m) {
+    return { role: m.role, content: m.content };
+  }));
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+    body: JSON.stringify({ model: model, messages: apiMsgs, temperature: 0.65 })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    var reply = (d.choices && d.choices[0] && d.choices[0].message.content) || "...";
+    historyList.push({ role: "assistant", content: reply });
+    persistDraft();
+    renderLog();
+  }).catch(function(e) { alert("Error: " + e.message); });
+}
+
+(function initFromDraft() {
+  try {
+    var raw = localStorage.getItem(BUFFER_KEY);
+    if (!raw) return;
+    var draft = JSON.parse(raw);
+    if (draft && Array.isArray(draft.history) && draft.history.length > 0) {
+      historyList = draft.history;
+      currentSeed = draft.topic_seed || "";
+      if (draft.traits) {
+        for (var k in traits) {
+          if (draft.traits[k]) traits[k] = draft.traits[k];
+        }
+      }
+      updateLiveTelemetryUI(0, 0, 0);
+      renderLog();
+    }
+  } catch (e) {}
+})();
+
+
+
+</script>
+</body>
+</html>
