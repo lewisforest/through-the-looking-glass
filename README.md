@@ -3,8 +3,9 @@
 
 An unscripted conversational profiling & state-space estimation prototype combining **Ericksonian indirect inquiry**, **keystroke & temporal side-channels**, and **Bayesian belief updating**.
 
-- 🌐 **Live Interactive Demo (Zero-Upload, Ephemeral in Browser RAM):** `https://github.io`
-- 🐍 **Local CLI Prototype:** See `looking_glass_core.py` and `run_local_glass.py` for offline testing with local models.
+- 🌐 **Live Interactive Demo (Zero-Upload, Ephemeral in Browser RAM):** `https://github.io/through-the-looking-glass/`  
+  *(✨ **No API Key required to preview:** Click **"▶ Run Instant Demo / 一键体验演示案例"** on the page to simulate keystroke telemetry, Bayesian convergence, and 4-part cognitive synthesis immediately.)*
+
 
 ---
 
@@ -18,6 +19,19 @@ Unlike rigid questionnaires, this prototype separates **low-level behavioral dyn
    - Treats each conversational turn $i \in \{1, \dots, N\}$ as a noisy observation feeding into 5 parallel 1D conjugate Gaussian filters, shrinking posterior variance ($\sigma_N^2$) as multi-turn evidence accumulates.
 3. **LLM Pragmatic & Domain Synthesis (BYOK):**
    - Because physical keystroke metrics alone cannot orthogonally span full personality spaces (e.g., Big Five), the final profiling step fuses the converged Bayesian state vector with the full conversational transcript to infer domain background, defense mechanisms (such as intellectualization), and collaboration fit.
+
+---
+
+## 🏢 Enterprise & Private Deployment Blueprint (Production Adaptation)
+While the public web demo runs in **single-user BYOK mode** for zero-trust privacy verification, the underlying engine is decoupled for production HR and organizational deployment:
+
+1. **Candidate / Subject Client (Zero-Distraction UI):**
+   - Strips away telemetry monitors and profiling controls, presenting a clean conversational interface embeddable into internal portals or assessment links.
+2. **Private Intranet LLM Gateway (Zero Data Leakage):**
+   - Replaces client-side BYOK with a server-side proxy routing to **on-premise / local open-weight models** (e.g., via Ollama/vLLM, matching `run_local_glass.py`), ensuring candidate transcripts never leave corporate infrastructure.
+3. **Evaluator / HR Analytics Console:**
+   - Aggregates converged Bayesian state vectors ($\mu_N, \sigma_N^2$), cross-session stability ($\Delta\mu$), and collaboration protocols exclusively on the assessor side, preventing test-taking gaming.
+
 
 ---
 
