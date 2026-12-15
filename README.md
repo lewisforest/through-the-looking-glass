@@ -45,6 +45,8 @@ While the public web demo runs in **single-user BYOK mode** for zero-trust priva
 Open for computational psychology, gamified HR assessment, and behavioral state-space modeling collaborations.  
 欢迎计算心理学、游戏化人才测评及行为状态空间建模合作，如有需求请通过 **GitHub Issues** 联系作者。
 
+https://github.com/user-attachments/assets/22b532eb-4b12-4c0a-a143-b0535cb1cb23
+
 
 ## Repository Structure | 仓库文件结构
 
